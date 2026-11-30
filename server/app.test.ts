@@ -578,12 +578,28 @@ for (let i = 0; i < 5; i++) await call("POST", "/api/login", { body: { username:
 const locked = await call("POST", "/api/login", { body: { username: "adm1", password: pw, code: code(secrets.adm) } });
 check("account locked after 5 failures, even with right credentials", locked.status === 429);
 
+// --- состояние сервера для наблюдения (шаг 4.5) ---
+const docH = await login("doc1", secrets.doc);
+const hh0 = await call("GET", "/api/health");
+check("health needs no login and shows only states, no data", hh0.status === 200 && Object.keys(hh0.body).sort().join() === "checks,status" && Object.keys(hh0.body.checks).sort().join() === "audit,db,speech" && hh0.body.checks.db === "unchecked" && hh0.body.checks.audit === "ok");
+asrBehavior = async () => { throw new Error("cloud down"); };
+await callRaw("/api/asr", speech, { cookie: docH });
+const hh1 = await call("GET", "/api/health");
+check("a failing speech service shows as degraded, not down", hh1.status === 200 && hh1.body.status === "degraded" && hh1.body.checks.speech === "failing" && !JSON.stringify(hh1.body).includes("cloud down"));
+asrBehavior = async () => "Всё хорошо.";
+await callRaw("/api/asr", speech, { cookie: docH });
+const hh2 = await call("GET", "/api/health");
+check("after a successful recognition speech is ok again", hh2.body.status === "ok" && hh2.body.checks.speech === "ok");
+check("health still checks the Host header", (await new Promise<number>((resolve) => http.get({ host: "127.0.0.1", port, path: "/api/health", headers: { Host: "evil.example" } }, (r) => { r.resume(); resolve(r.statusCode ?? 0); }))) === 403);
+
 // --- сбой записи журнала: работа останавливается ---
 auditDown = true;
 await call("POST", "/api/login", { body: { username: "doc1", password: "wrong-password-1", code: "000000" } }); // эта запись не сохранится
 const stopped = await call("GET", "/api/me", { cookie: docA });
 check("when the audit log cannot be written the server refuses to work (503)", stopped.status === 503);
 check("and keeps refusing", (await call("GET", "/api/patients", { cookie: docA })).status === 503);
+const hDown = await call("GET", "/api/health");
+check("health reports the stopped server as down (503) with the audit log as the cause", hDown.status === 503 && hDown.body.status === "down" && hDown.body.checks.audit === "failing");
 
 let bad = 0;
 for (const [n, passed] of t) if (!passed) { bad++; console.error("FAIL", n); }

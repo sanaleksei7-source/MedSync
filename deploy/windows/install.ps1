@@ -99,6 +99,12 @@ if (-not $NoService) {
   $trigger = New-ScheduledTaskTrigger -AtStartup
   $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
   Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -User $ServiceUser -Password $pw -RunLevel Limited -Description "MedSync server" -Force | Out-Null
+
+  Write-Step "Наблюдение: проверка сервера каждые 5 минут (задание $TaskName monitor)"
+  $monAction = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c `"$Root\run-monitor.cmd`"" -WorkingDirectory $Root
+  $monTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 3650)
+  $monSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+  Register-ScheduledTask -TaskName "$TaskName monitor" -Action $monAction -Trigger $monTrigger -Settings $monSettings -User $ServiceUser -Password $pw -RunLevel Limited -Description "MedSync health check every 5 minutes" -Force | Out-Null
   $pw = $null
 
   Write-Step "Брандмауэр: входящие на порт $Port только в частной и доменной сети"

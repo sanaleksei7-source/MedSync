@@ -6,7 +6,7 @@ import History from "./pages/History";
 import Login from "./pages/Login";
 import Account from "./pages/Account";
 import AdminUsers from "./pages/AdminUsers";
-import { api, ApiError, forgetSession, setSessionLostHandler, type Me } from "./api";
+import { api, ApiError, checkHealth, forgetSession, setSessionLostHandler, type Me } from "./api";
 import { CHANNEL, useSessionGuard, type SignOutReason } from "./session/useSessionGuard";
 import { clearCopiedText } from "./session/clipboard";
 import { browserNotice, classifyBrowser } from "./browser/support";
@@ -81,6 +81,35 @@ function EditsPanel() {
       )}
     </section>
   );
+}
+
+/**
+ * Строка «нет связи» (шаг 4.5): раз в 30 секунд и при смене сети проверяет сервер. Если MedSync недоступен,
+ * говорит врачу, что делать (порядок клиники: docs/UNAVAILABLE_PROCEDURE.md), и сама исчезает, когда связь вернулась.
+ */
+function ConnectionBanner() {
+  const [state, setState] = useState<"ok" | "offline" | "down" | "speech">("ok");
+  useEffect(() => {
+    let stop = false;
+    const check = async () => {
+      const h = await checkHealth();
+      if (stop) return;
+      setState(!h ? "offline" : h.status === "down" ? "down" : h.checks.speech === "failing" ? "speech" : "ok");
+    };
+    void check();
+    const t = setInterval(check, 30_000);
+    const onNet = () => void check();
+    window.addEventListener("online", onNet);
+    window.addEventListener("offline", onNet);
+    return () => { stop = true; clearInterval(t); window.removeEventListener("online", onNet); window.removeEventListener("offline", onNet); };
+  }, []);
+  if (state === "ok") return null;
+  const text = {
+    offline: "Нет связи с сервером MedSync. Оформите документ вручную по порядку клиники; когда связь вернётся, эта строка исчезнет.",
+    down: "MedSync временно не работает. Оформите документ вручную по порядку клиники и сообщите ответственному за MedSync.",
+    speech: "Распознавание речи сейчас не работает: живая запись недоступна. Документ можно оформить вручную; остальное работает.",
+  }[state];
+  return <p role="alert" className={`print:hidden border-b px-4 py-2 text-sm md:px-6 ${state === "speech" ? "border-amber-300 bg-amber-50 text-amber-900" : "border-red-300 bg-red-50 text-red-900"}`}>{text}</p>;
 }
 
 function AuditPanel() {
@@ -214,6 +243,7 @@ export default function App() {
           </span>
         )}
       </header>
+      {me && <ConnectionBanner />}
       {browserWarning && <p role="note" className="print:hidden border-b border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900 md:px-6">{browserWarning}</p>}
       <main className={`mx-auto max-w-7xl p-4 md:p-6 print:max-w-none print:p-0 ${me?.role === "doctor" && !me.setup ? "pb-24 md:pb-6" : ""}`}>
         {!me && <Login onLogin={setMe} notice={loginNotice} />}

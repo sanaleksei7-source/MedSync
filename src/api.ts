@@ -119,3 +119,14 @@ export interface Me {
   /** Реквизиты клиники для печатных документов. */
   clinic?: { name: string; address?: string; phone?: string };
 }
+
+/** Состояние сервера для строки «нет связи» (шаг 4.5). Входа не требует. null — сервер не ответил совсем. */
+export async function checkHealth(): Promise<{ status: "ok" | "degraded" | "down"; checks: Record<string, string> } | null> {
+  try {
+    const base = NATIVE ? (import.meta.env.VITE_API_BASE ?? "").replace(/\/$/, "") : "";
+    const r = await fetch(`${base}/api/health`, { credentials: "omit", signal: AbortSignal.timeout(8000) });
+    return (await r.json()) as { status: "ok" | "degraded" | "down"; checks: Record<string, string> };
+  } catch {
+    return null;
+  }
+}

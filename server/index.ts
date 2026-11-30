@@ -91,6 +91,7 @@ const handler = createHandler({
   asr,
   persistAudit: auditWriter.write,
   persistUser: (u) => saveUser(db, ring, u),
+  dbCheck: async () => { await db.query("SELECT 1"); },
   extract: (docTitle, sectionTitles, lines) => {
     if (!process.env.ANTHROPIC_API_KEY)
       throw new Error("Не задан ANTHROPIC_API_KEY. Создайте файл .env (см. README) и перезапустите сервер.");

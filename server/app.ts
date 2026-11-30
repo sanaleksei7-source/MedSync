@@ -34,6 +34,8 @@ export interface Deps {
   /** Сохраняет изменённую учётную запись (в базу). Без него изменения живут только в памяти. */
   persistUser?: (u: UserRecord) => void | Promise<void>;
   breakGlass?: BreakGlass;
+  /** Проверка базы для /api/health (простой запрос). Без неё база считается «не проверялась». */
+  dbCheck?: () => Promise<void>;
   /** Реквизиты клиники для шапки печатных документов (CLINIC_NAME, CLINIC_ADDRESS, CLINIC_PHONE). */
   clinic?: { name: string; address?: string; phone?: string };
   /** Сервер за обратным прокси на этом же компьютере: адрес клиента берётся из X-Forwarded-For (см. net.clientIp). */
@@ -145,15 +147,29 @@ export function createHandler(deps: Deps) {
     }
   };
 
+  // Последний результат распознавания речи — для /api/health (без текста и без подробностей ошибки).
+  let speech: { ok: boolean; at: number } | null = null;
+
   const handle = async (req: http.IncomingMessage, res: http.ServerResponse) => {
     for (const [k, v] of Object.entries(secHeaders)) res.setHeader(k, v);
     const ip = clientIp(req, deps.trustProxy === true);
     const ipT = ipTag(ip, ipKey);
     await auditQueue;
-    if (auditFailed) return send(res, 503, { error: "Журнал аудита недоступен, работа остановлена" });
     const url = (req.url ?? "").split("?")[0];
     const host = req.headers.host;
     if (!(deps.allowedHosts ? deps.allowedHosts.includes(host ?? "") : hostAllowed(host))) return send(res, 403, { error: "Forbidden" });
+
+    // ---- состояние сервера (шаг 4.5): для наблюдения и для «нет связи» в приложении; входа не требует, данных не раскрывает ----
+    if (req.method === "GET" && url === "/api/health") {
+      if (!ipLimiter.allow(ip)) return send(res, 429, { error: "Слишком много запросов" });
+      let db: "ok" | "failing" | "unchecked" = "unchecked";
+      if (deps.dbCheck) { try { await deps.dbCheck(); db = "ok"; } catch { db = "failing"; } }
+      // Распознавание: «failing», если последняя попытка за 10 минут не удалась; облако заново не опрашиваем.
+      const sp = !deps.asr ? "off" : !speech || now() - speech.at > 10 * 60_000 ? "unknown" : speech.ok ? "ok" : "failing";
+      const ok = !auditFailed && db !== "failing";
+      return send(res, ok ? 200 : 503, { status: ok ? (sp === "failing" ? "degraded" : "ok") : "down", checks: { db, audit: auditFailed ? "failing" : "ok", speech: sp } });
+    }
+    if (auditFailed) return send(res, 503, { error: "Журнал аудита недоступен, работа остановлена" });
     const appOrigins = deps.appOrigins ?? [];
     const origin = req.headers.origin;
     const fromApp = origin !== undefined && appOrigins.includes(origin);
@@ -453,10 +469,12 @@ export function createHandler(deps: Deps) {
       if (rms(pcm) < SILENCE_RMS) return { status: 200, body: { text: "", dropped: "silence" } };
       try {
         const { text, words } = await deps.asr.transcribe(pcm);
+        speech = { ok: true, at: now() };
         if (isHallucination(text)) return { status: 200, body: { text: "", dropped: "hallucination" } };
         if (isNonSpeechAnnotation(text)) return { status: 200, body: { text: "", dropped: "annotation" } };
         return { status: 200, body: words ? { text, words } : { text } };
       } catch {
+        speech = { ok: false, at: now() };
         return { status: 502, body: { error: "Сервис распознавания недоступен" } }; // детали и текст не раскрываем и не пишем
       }
     };

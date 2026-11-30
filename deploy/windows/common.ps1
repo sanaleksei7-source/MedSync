@@ -83,6 +83,14 @@ cd /d "$Root\current"
 "$NodeExe" --env-file="$Root\config\medsync.env" node_modules\tsx\dist\cli.mjs server\index.ts >> "$Root\logs\medsync.log" 2>&1
 "@
   [IO.File]::WriteAllText((Join-Path $Root "run-server.cmd"), $cmd, (New-Object Text.UTF8Encoding($false)))
+  # Наблюдение (шаг 4.5): проверка каждые 5 минут, тревоги через ALERT_WEBHOOK_URL / ALERT_TELEGRAM_*.
+  $mon = @"
+@echo off
+rem Проверка сервера MedSync. Создан deploy\windows\install.ps1; не редактировать вручную.
+cd /d "$Root\current"
+"$NodeExe" --env-file="$Root\config\medsync.env" node_modules\tsx\dist\cli.mjs scripts\monitor.ts --root "$Root" >> "$Root\logs\monitor.log" 2>&1
+"@
+  [IO.File]::WriteAllText((Join-Path $Root "run-monitor.cmd"), $mon, (New-Object Text.UTF8Encoding($false)))
 }
 
 # Процессы node этой установки узнаются по пути к файлу настроек в командной строке.
