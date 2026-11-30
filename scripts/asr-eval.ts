@@ -11,8 +11,10 @@ import { cer, hallucinationPerMinute, negationDiff, numberRecall, termRecall, we
 const dir = process.argv[2];
 const engine = dir ? engineFromEnv(process.env) : null;
 if (!dir || !engine) {
-  console.error("Использование: ASR_URL=http://127.0.0.1:8080 npm run asr:eval -- <папка с wav и txt>
-(или ASR_ENGINE=deepgram с DEEPGRAM_API_KEY и DEEPGRAM_ACK_CLOUD=1: звук записей уйдёт в Deepgram, только вымышленные записи)");
+  console.error(
+    "Использование: ASR_URL=http://127.0.0.1:8080 npm run asr:eval -- <папка с wav и txt>",
+    "\n(или ASR_ENGINE=deepgram с DEEPGRAM_API_KEY и DEEPGRAM_ACK_CLOUD=1: звук записей уйдёт в Deepgram, только вымышленные записи)",
+  );
   process.exit(1);
 }
 console.log(`Движок: ${engine.name}${engine.kind === "cloud" ? " (ОБЛАКО: записи отправляются во внешний сервис)" : ""}`);
@@ -21,7 +23,7 @@ const CHUNK = 25 * SAMPLE_RATE;
 async function transcribeFile(path: string) {
   const pcm = wavToPcm(readFileSync(path));
   const started = Date.now();
-  const parts: string[] = [];
+  const parts: { text: string }[] = [];
   for (let i = 0; i < pcm.length; i += CHUNK) parts.push(await engine.transcribe(pcm.subarray(i, i + CHUNK)));
   const seconds = pcm.length / SAMPLE_RATE;
   return { text: parts.map((x) => x.text).join(" "), seconds, rtf: (Date.now() - started) / 1000 / seconds };

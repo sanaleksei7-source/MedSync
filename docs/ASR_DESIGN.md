@@ -224,3 +224,24 @@ The owner asked to use Deepgram for speech recognition and speech synthesis. Thi
 **Not measured.** No Deepgram key was available when this was built, so no real request was sent. The engine is tested against a fake HTTP layer (22 checks in `server/asr/engine.test.ts`): address, key placement, privacy flag, fixed endpoint list, parsing, error handling, and the start-up refusals. How accurate it is on the owner's recordings (the 11 fictional takes, `small` model: 27 % word errors, 1 of 10 drug names) is unknown. Per-word confidence from Deepgram is on a different scale than whisper.cpp's, so the 0.7 highlight threshold must be recalibrated before the yellow highlights mean anything. To measure: `ASR_ENGINE=deepgram DEEPGRAM_API_KEY=... DEEPGRAM_ACK_CLOUD=1 npm run asr:eval -- <folder>` — this sends the recordings to Deepgram, so it needs the owner's explicit OK each time.
 
 **Speech synthesis (TTS): not needed, so not built (owner's decision, 2026-11-30).** Kept for reference. Correction, 2026-11-30: an earlier version of this note said Russian was not available. That was wrong: it was based on the older Aura-2 models (English, Spanish, German, French, Dutch, Italian, Japanese). Deepgram's newer **Flux TTS** (`/v2/speak`, streaming and batch) lists Russian as generally available, with nine voices named `flux-{voice}-ru` (Andrei, Kirill, Maxim, Mikhail, Nikolai, Vladimir, Natalia, Olga, Polina) and built-in reading of numbers, dates and abbreviations, on the US and EU endpoints (from a web search on 2026-11-30; check the docs before use, and listen to the voices on medical text before choosing one). Sending text to a TTS service is the same kind of cloud transfer as the speech recognition: fictional data only until the lawyer answers. There is still no place in the app that needs spoken output. Before building: what should be read aloud (for example a document read back for checking, or drug and dose confirmations), and when?
+
+### 10.1 First real Deepgram run (2026-11-30)
+
+**Setup.** The same 11 fictional recordings as sections 9 and 9.1 (owner's voice, about 1.9 minutes, WAV 16 kHz mono in `C:/Users/User/medsync-asr/recordings-wav`), sent to Deepgram with the owner's explicit approval. Model `nova-3`, language `ru`, US endpoint, `mip_opt_out=true`, `smart_format=true`. Same scoring script (`npm run asr:eval`). Still one speaker, one room, one phone: **a first look, not a validation.**
+
+| | `small` (local, CPU) | `large-v3-turbo` (local, CPU) | Deepgram `nova-3` (cloud) |
+|---|---|---|---|
+| Word error rate | 27 % | 18 % | **8.4 %** |
+| Drug names right | 1 of 10 | 4 of 10 | **8 of 10** |
+| Numbers kept | 91 % | 95.5 % | 90.9 % |
+| Lost "не / нет" | 0 | 0 | 0 |
+| Speed (time to transcribe ÷ audio length) | about 1× | about 7× | **0.1×** (includes the network) |
+
+**What it got wrong** (these are what the doctor must still catch):
+- **«850 миллиграммов» came out as «80 50».** A dose split into two numbers: the most dangerous error in the run.
+- Омепразол → «Альмепрозол»; ибупрофен → «ибупрофин» (in one of two takes).
+- «зев» → «зел», «гиперемирован» → «гиперэмирован», «пальпируются» → «полпируются», «миндалины» → «миндолины».
+- Decimals come with a dot (37.8, 38.5, 39.2) instead of the Russian comma; meaning kept, but the document should use commas.
+- «4 раз» came out as «четырех раз»: correct meaning, counted as a lost number by the script (so numbers are slightly better than 90.9 % in practice).
+
+**Reading.** On this small sample Deepgram is about three times more accurate than the best local model and gets most drug names right, and it is fast enough for live use without a GPU. It still makes the kind of error that matters most (a split dose, a wrong drug name), so the doctor's check of every drug and number stays mandatory. Not tested yet: `nova-3-medical`, the EU endpoint, silence and noise files (whether it invents text on silence), other speakers, real clinic noise, and Deepgram's per-word confidence (the yellow-highlight threshold still needs recalibrating on its scale). The legal question is unchanged: audio goes to a US company, so real patients stay out until the lawyer answers.
