@@ -266,3 +266,15 @@ Same 11 recordings, same settings, sent again with the owner's approval; model `
 It did fix one thing: Омепразол was right (nova-3 wrote «Альмепрозол»). Both models split «850» into «80 50» / «80-50».
 
 **Decision for now: keep `nova-3` with `ru` as the default.** On this sample the medical model is worse where it matters most (numbers and doses), probably because Russian is only available in its multilingual mode. This is still one speaker and two minutes of audio; worth re-testing if Deepgram adds a Russian-only medical model.
+
+## 11. Formulary and drug suggestions (step 2.4, 2026-11-30)
+
+**One formulary for everything.** `src/data/formulary.ts` reads a table in the format of `docs/formulary-template.csv` (name, INN, trade names, forms, dose strengths, allergy group). From it come the drug list for suggestions, the dose check and the drug groups for the allergy check. The table in use now is a **demo list of 34 common drugs, not checked by a pharmacist and not a medical reference** (`src/data/formulary-data.ts`). The clinic's real formulary replaces it with `npm run formulary -- file.csv`, which checks the table and refuses it with line-by-line errors if anything is wrong (step 0.6 is still waiting for the file).
+
+**Better suggestions.** Words are now compared "by sound": in Russian speech о/а, е/и, voiced and voiceless consonants and double letters are hard to hear, so they are treated as the same; the first sound must match, and the beginning of a word is compared only for normal case endings. Names split in two ("амладит пин") are tried as one word. Each suggestion shows the drug's forms and strengths from the formulary.
+
+**Coverage, re-measured on every drug-name mistake recorded so far** (owner's 11 recordings; whisper `small` and `large-v3-turbo`, Deepgram `nova-3` and `nova-3-medical`): of 18 misrecognized drug names, a correct suggestion appears for **16, up from 12** with the old list and spelling-only comparison. New: «пенец илин» → пенициллин, «амладит пин» → амлодипин, «азитромисы» → азитромицин, «Альмепрозол» → омепразол. Still lost: «расциктамол» and «в укуфе» (too far from any name to guess safely). No false suggestions on 37 everyday and medical words or on correct transcripts (tests in `src/data/formulary.test.ts`).
+
+**Dose check.** When a drug (written correctly, or misheard but recognisable) is followed by a dose that is not among its strengths in the formulary, the line gets an orange note, for example «Доза «28 мг» для «омепразол»: в формуляре бывает 10, 20, 40 мг. Проверьте». Two numbers before a unit («80 50 мг», the split 850 mg from section 10.1) are always flagged. Doses in other units (syrup in ml against tablets in mg) are not compared. This is a prompt to check, not a block: a doctor may prescribe half a tablet or two.
+
+**Not done:** the real formulary (needs the clinic), choosing a drug from the formulary instead of trusting speech (step 2.5), Kyrgyz names.

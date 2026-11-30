@@ -5,7 +5,8 @@ import { api, apiAudio, ApiError, type Me } from "../api";
 import { CAPTURE_RATE, captureSupported, listInputs, startCapture, type Capture } from "../audio/capture";
 import { LevelMeter, describeMicError, type MicInput } from "../audio/mic";
 import { Segmenter, toInt16 } from "../audio/segmenter";
-import { applySuggestion, suggestDrug } from "../audio/suggest";
+import { applySuggestion, doseWarnings, findDrugSuggestions } from "../audio/suggest";
+import { FORMULARY_LABEL } from "../data/formulary";
 import { holdSession } from "../session/idle";
 import { copyText } from "../session/clipboard";
 import { isTypingTarget, liveShortcut } from "../ui/shortcuts";
@@ -425,19 +426,24 @@ export default function LiveTranscript({
                           ))}
                         </button>
                       )}
-                      {!r.pending && r.text.split(/\s+/).map((word) => ({ word, drug: suggestDrug(word) })).filter((x) => x.drug).map((x, i) => (
+                      {!r.pending && findDrugSuggestions(r.text).map((x, i) => (
                         <div key={i} className="mt-0.5 text-xs text-amber-800">
-                          Возможно, «{x.drug}», а не «{x.word.replace(/[^\p{L}]/gu, "")}»?{" "}
+                          Возможно, «{x.drug}»{x.hint ? ` (${x.hint})` : ""}, а не «{x.phrase.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, "")}»?{" "}
                           <button
                             className="rounded border border-amber-400 bg-amber-50 px-1.5"
                             onClick={() => {
-                              const text = applySuggestion(r.text, x.word, x.drug!);
+                              const text = applySuggestion(r.text, x.phrase, x.drug);
                               setRows((all) => all.map((y) => (y.id === r.id ? { ...y, text, words: undefined } : y)));
                               sendOps([{ op: "edit", id: r.id, text }], () => setRows((all) => all.map((y) => (y.id === r.id ? { ...y, saved: text } : y))));
                             }}
                           >
                             Заменить
                           </button>
+                        </div>
+                      ))}
+                      {!r.pending && doseWarnings(r.text).map((d, i) => (
+                        <div key={`dose-${i}`} role="note" className="mt-0.5 rounded bg-orange-50 px-1 text-xs text-orange-900">
+                          Доза «{d.said}» для «{d.drug}»: в формуляре {d.usual === "—" ? "нет дозировок в этих единицах" : `бывает ${d.usual}`}. Проверьте, так ли сказано.
                         </div>
                       ))}
                     </div>
@@ -452,6 +458,7 @@ export default function LiveTranscript({
               <p className="mt-2 text-xs text-slate-500">
                 <span className="rounded bg-yellow-200 px-0.5">жёлтым</span> — слова, в которых модель сомневается;{" "}
                 <span className="border-b-2 border-sky-400">подчёркнутые</span> — числа. Модель бывает уверена и в ошибках, поэтому читайте всё.
+                Подсказки по препаратам и дозам — по формуляру: {FORMULARY_LABEL}.
               </p>
             )}
             {dropped > 0 && <p className="mt-2 text-xs text-slate-400">Отброшено фрагментов без речи или с шумом: {dropped}</p>}
