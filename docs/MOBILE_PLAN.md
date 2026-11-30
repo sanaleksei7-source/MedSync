@@ -87,7 +87,7 @@ Packages 1 to 3 are useful whichever packaging is finally chosen, so they can st
 |---|---|---|
 | Mac for the iPhone build? | **No Mac** | iPhone builds run on a cloud macOS builder (for example Codemagic, or GitHub Actions macOS runners; minutes are limited and billed differently on private repositories, to be checked when we get there). An Apple developer account is still needed. Real iPhone testing needs a physical iPhone and TestFlight |
 | How do phones reach the server? | **Over the internet** | The API becomes internet-facing. See section 8 |
-| Install Android Studio and the Android SDK? | not answered yet | Asked again at Stage 4 |
+| Install Android Studio and the Android SDK? | **Command-line tools only** (2026-11-28); SDK licence accepted by the owner; Android phone available by USB | JDK 21 and Android SDK in `C:\Users\User\android-dev`, no Android Studio. See `docs/ANDROID.md` |
 | Offline use | online only | no offline storage of drafts |
 | Visit content | whole conversation | see section 4 |
 

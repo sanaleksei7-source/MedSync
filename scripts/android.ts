@@ -29,7 +29,7 @@ const api = arg("--api") ?? (ip && isPrivateIpv4(ip) ? `https://${ip}:5173` : un
 if (!api || !api.startsWith("https://")) throw new Error("Укажите адрес сервера: --api https://<адрес>:5173 (только https)");
 
 const env = { ...process.env, JAVA_HOME: javaHome, ANDROID_HOME: sdk, ANDROID_SDK_ROOT: sdk, VITE_API_BASE: api, PATH: `${join(javaHome, "bin")}${win ? ";" : ":"}${process.env.PATH}` };
-const run = (cmd: string, a: string[], cwd = process.cwd()) => execFileSync(cmd, a, { stdio: "inherit", cwd, env, shell: win });
+const run = (cmd: string, a: string[], cwd = process.cwd()) => execFileSync(win && cmd.includes(" ") ? `"${cmd}"` : cmd, a, { stdio: "inherit", cwd, env, shell: win });
 
 // Локальный сертификат для отладочной сборки, чтобы приложение доверяло серверу разработки по https.
 const certDir = process.env.DEV_CERT_DIR ?? join(homedir(), "medsync-dev-certs");
@@ -43,7 +43,17 @@ writeFileSync(join("android", "local.properties"), `sdk.dir=${sdk.replace(/\\/g,
 console.log(`Сервер для приложения: ${api}`);
 run("npx", ["vite", "build"]);
 run("npx", ["cap", "sync", "android"]);
-run(win ? "gradlew.bat" : "./gradlew", ["assembleDebug", "--no-daemon"], join(process.cwd(), "android"));
+// Инструменты Android на Windows не работают из папки с не-латинскими буквами («Рабочий стол»).
+// Тогда сборка идёт через ссылку-переход (junction, без копирования) в ANDROID_DEV_DIR\medsync.
+let projectDir = process.cwd();
+if (win && /[^\x00-\x7f]/.test(projectDir)) {
+  const link = join(devDir, "medsync");
+  if (!existsSync(link)) execFileSync("cmd", ["/c", "mklink", "/J", link, projectDir], { stdio: "inherit" });
+  if (!existsSync(join(link, "android", "gradlew.bat"))) throw new Error(`${link} указывает не на этот проект; удалите ссылку и запустите снова`);
+  projectDir = link;
+}
+const androidDir = join(projectDir, "android");
+run(join(androidDir, win ? "gradlew.bat" : "gradlew"), ["assembleDebug", "--no-daemon"], androidDir);
 const apk = join("android", "app", "build", "outputs", "apk", "debug", "app-debug.apk");
 console.log(`Готово: ${apk}`);
 
