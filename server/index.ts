@@ -1,4 +1,6 @@
 import http from "node:http";
+import https from "node:https";
+import { createStatic } from "./static";
 import { existsSync, readFileSync } from "node:fs";
 import Anthropic from "@anthropic-ai/sdk";
 import { createHandler, type UserRecord } from "./app";
@@ -51,7 +53,7 @@ const ring = parseKeyring(process.env.DATA_KEYS);
 let users = await loadUsers(db, ring);
 if (users.length === 0) {
   if (!existsSync(USERS_FILE)) {
-    console.error("Нет пользователей. Создайте вымышленных: npm run seed (файл data/users.json перенесётся в базу при запуске).");
+    console.error("Нет пользователей. Чистая установка: npm run admin:create -- --username admin1 (docs/INSTALL_WINDOWS.md). Разработка: npm run seed (data/users.json перенесётся в базу при запуске).");
     process.exit(1);
   }
   const n = await importUsers(db, ring, JSON.parse(readFileSync(USERS_FILE, "utf-8")) as UserRecord[]);
@@ -62,6 +64,17 @@ if (users.length === 0) {
 // Работа в интернете (шаг 3.7, docs/DEPLOY.md): PUBLIC_ORIGIN — адрес сайта, например https://medsync.example.kg.
 // Сервер слушает только 127.0.0.1, снаружи к нему ходит обратный прокси (deploy/Caddyfile), он же даёт https.
 const publicOrigin = process.env.PUBLIC_ORIGIN ? new URL(process.env.PUBLIC_ORIGIN) : null;
+
+// Установка в клинике без прокси (шаг 4.2, docs/INSTALL_WINDOWS.md): сервер сам даёт https (TLS_CERT_FILE, TLS_KEY_FILE)
+// и сам отдаёт файлы приложения (STATIC_DIR). Без сертификата сервер в сеть не выходит: только 127.0.0.1.
+const listenHost = process.env.LISTEN_HOST ?? "127.0.0.1";
+const listenPort = Number(process.env.LISTEN_PORT ?? 8787);
+const tls = process.env.TLS_CERT_FILE && process.env.TLS_KEY_FILE ? { cert: readFileSync(process.env.TLS_CERT_FILE), key: readFileSync(process.env.TLS_KEY_FILE) } : null;
+const loopback = ["127.0.0.1", "::1", "localhost"].includes(listenHost);
+if (!loopback && !tls) { console.error("Сервер слушает сеть без https. Задайте TLS_CERT_FILE и TLS_KEY_FILE (docs/INSTALL_WINDOWS.md) или LISTEN_HOST=127.0.0.1 за прокси."); process.exit(1); }
+if (!Number.isInteger(listenPort) || listenPort < 1 || listenPort > 65535) { console.error("Неверный LISTEN_PORT"); process.exit(1); }
+const serveStatic = process.env.STATIC_DIR ? createStatic(process.env.STATIC_DIR, tls !== null) : null;
+if (process.env.STATIC_DIR && !existsSync(process.env.STATIC_DIR + "/index.html")) { console.error(`В STATIC_DIR (${process.env.STATIC_DIR}) нет index.html: сначала npm run build`); process.exit(1); }
 if (publicOrigin && publicOrigin.protocol !== "https:") { console.error("PUBLIC_ORIGIN должен начинаться с https://"); process.exit(1); }
 const onAlert = notifierFromEnv(process.env); // проверяет адреса и формат при запуске
 if (publicOrigin) console.log(`Публичный адрес: ${publicOrigin.origin}. Тревоги ${onAlert ? "отправляются" : "НЕ отправляются (не задан ALERT_WEBHOOK_URL или ALERT_TELEGRAM_*)"}.`);
@@ -84,8 +97,9 @@ const handler = createHandler({
     return extractDraft(client, docTitle, sectionTitles, lines);
   },
   allowedOrigins: [...(process.env.ALLOWED_ORIGINS?.split(",").map((o) => o.trim()) ?? DEFAULT_ORIGINS), ...(publicOrigin ? [publicOrigin.origin] : [])],
-  ...(publicOrigin ? { allowedHosts: [publicOrigin.host, "127.0.0.1:8787", "localhost:8787"] } : {}),
-  trustProxy: process.env.TRUST_PROXY === "1" || publicOrigin !== null,
+  ...(publicOrigin ? { allowedHosts: [publicOrigin.host, `127.0.0.1:${listenPort}`, `localhost:${listenPort}`] } : {}),
+  // За прокси на этом же компьютере адрес клиента берётся из X-Forwarded-For; когда сервер сам принимает https — нет.
+  trustProxy: process.env.TRUST_PROXY === "1" || (publicOrigin !== null && tls === null),
   hsts: publicOrigin !== null,
   ipKey: createHash("sha256").update(`ip-tag:${process.env.DATA_KEYS ?? ""}`).digest("hex"),
   ...(onAlert ? { onAlert } : {}),
@@ -93,15 +107,17 @@ const handler = createHandler({
   dummyHash: await hashPassword("dummy-password-for-timing"),
 });
 
-const server = http.createServer((req, res) => {
+const onRequest = (req: http.IncomingMessage, res: http.ServerResponse) => {
+  if (serveStatic && serveStatic(req, res)) return;
   handler(req, res).catch((e) => {
     console.error(e);
     if (!res.headersSent) res.writeHead(500, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: "Ошибка сервера" }));
   });
-});
+};
+const server = tls ? https.createServer({ ...tls, minVersion: "TLSv1.2" }, onRequest) : http.createServer(onRequest);
 server.requestTimeout = 120_000; // распознавание длинного сегмента
 server.headersTimeout = 15_000; // медленная отправка заголовков (slowloris) обрывается быстро
 server.keepAliveTimeout = 5_000;
 server.maxConnections = 1000;
-server.listen(8787, "127.0.0.1", () => console.log("MedSync API on http://127.0.0.1:8787"));
+server.listen(listenPort, listenHost, () => console.log(`MedSync ${serveStatic ? "(приложение и API)" : "API"} на ${tls ? "https" : "http"}://${listenHost}:${listenPort}`));

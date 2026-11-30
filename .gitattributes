@@ -1,0 +1,7 @@
+# Скрипты Windows — с CRLF; файлы для Linux-сервера — с LF (иначе ломаются на сервере).
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+deploy/*.sh text eol=lf
+deploy/Caddyfile text eol=lf
+deploy/*.service text eol=lf
+deploy/env.example text eol=lf

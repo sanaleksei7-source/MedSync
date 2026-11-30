@@ -15,3 +15,6 @@ docs/recordings/
 *.flac
 *.amr
 *.3gp
+
+# Пакеты для установки (npm run release)
+/release/
