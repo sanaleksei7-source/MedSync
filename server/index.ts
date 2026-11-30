@@ -1,7 +1,7 @@
 import http from "node:http";
 import https from "node:https";
 import { createStatic } from "./static";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import Anthropic from "@anthropic-ai/sdk";
 import { createHandler, type UserRecord } from "./app";
 import { LoginThrottle, SessionStore, TokenStore, hashPassword } from "./auth";
@@ -17,6 +17,8 @@ import { PgVisitStore } from "./db/visit-store";
 import { AuditWriter, importAudit, loadAudit } from "./db/audit-store";
 import { importUsers, loadUsers, saveUser } from "./db/user-store";
 import { notifierFromEnv } from "./notify";
+import { backupOnce, placementWarnings, policyFromEnv, startBackupSchedule } from "./db/scheduled-backup";
+import { patients } from "./patients";
 import { createHash } from "node:crypto";
 
 const USERS_FILE = "data/users.json";
@@ -124,3 +126,60 @@ server.headersTimeout = 15_000; // медленная отправка заго�
 server.keepAliveTimeout = 5_000;
 server.maxConnections = 1000;
 server.listen(listenPort, listenHost, () => console.log(`MedSync ${serveStatic ? "(приложение и API)" : "API"} на ${tls ? "https" : "http"}://${listenHost}:${listenPort}`));
+
+// ---- Резервные копии по расписанию (docs/DB_OPERATIONS.md, раздел 5) ----
+// Делает сам сервер: встроенную базу нельзя открывать вторым процессом, пока сервер работает.
+const backupPolicy = policyFromEnv(process.env); // падает при неверных значениях
+const backups = backupPolicy
+  ? startBackupSchedule(() => backupOnce(db, ring, patients, backupPolicy), backupPolicy, (r) => {
+      if (r.ok) {
+        console.log(`Резервная копия: ${r.file} (${((r.bytes ?? 0) / 1024).toFixed(1)} КБ; приёмов ${r.visits}, пользователей ${r.users}, записей журнала ${r.audit}; восстановление проверено, ${(r.ms / 1000).toFixed(1)} с)${r.removed.length ? `; удалено старых копий: ${r.removed.length}` : ""}`);
+      } else {
+        console.error(`РЕЗЕРВНАЯ КОПИЯ НЕ СДЕЛАНА: ${r.problems.join("; ")}`);
+        onAlert?.({ rule: "backup.failed", key: "backup", count: 1, message: "Резервная копия базы не сделана или не прошла проверку восстановления. Подробности в окне сервера." });
+      }
+    })
+  : null;
+if (backupPolicy) {
+  console.log(`Резервные копии: каждые ${backupPolicy.everyMs / 60_000} мин в ${backupPolicy.dir}, хранится последних ${backupPolicy.keep}. Первая — через 30 с.`);
+  for (const w of placementWarnings(backupPolicy, db.engine === "pglite" ? (process.env.DB_DIR ?? "data/db") : undefined)) console.warn(`Внимание (копии): ${w}`);
+} else {
+  console.warn("Резервные копии по расписанию ВЫКЛЮЧЕНЫ: не задан BACKUP_DIR (docs/DB_OPERATIONS.md, раздел 5).");
+}
+
+// ---- Аккуратная остановка ----
+// Встроенная база должна закрыться сама: если процесс просто убить, она может не открыться снова (так и случилось 2026-11-30).
+// Ctrl+C, остановка службы и закрытие окна консоли (SIGHUP в Windows, после него есть около 10 секунд) закрывают её правильно.
+let stopping = false;
+const shutdown = async (signal: string) => {
+  if (stopping) return;
+  stopping = true;
+  console.log(`Остановка (${signal}): закрываю базу…`);
+  setTimeout(() => { console.error("База не закрылась за 8 с, выход без ожидания."); process.exit(1); }, 8_000).unref();
+  server.close();
+  try {
+    await backups?.stop(); // дождаться копии, если она идёт
+    await db.close();
+    console.log("База закрыта. Сервер остановлен.");
+    process.exit(0);
+  } catch (e) {
+    console.error("Ошибка при закрытии базы:", e);
+    process.exit(1);
+  }
+};
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as const) process.on(sig, () => void shutdown(sig));
+
+// Windows-служба (планировщик задач) не умеет послать процессу Ctrl+C: Stop-Process -Force убивает его сразу, и база
+// может не открыться. Поэтому есть «файл остановки»: STOP_FILE=C:/MedSync/stop.request. Скрипт остановки создаёт этот файл,
+// сервер замечает его за секунду, удаляет и закрывается аккуратно; принудительное завершение остаётся только запасным путём.
+const stopFile = process.env.STOP_FILE?.trim();
+if (stopFile) {
+  if (existsSync(stopFile)) rmSync(stopFile, { force: true }); // старый запрос от прошлой остановки не должен сразу остановить сервер
+  setInterval(() => {
+    if (!stopping && existsSync(stopFile)) {
+      rmSync(stopFile, { force: true });
+      void shutdown("STOP_FILE");
+    }
+  }, 1_000).unref();
+  console.log(`Остановка через файл: ${stopFile}`);
+}

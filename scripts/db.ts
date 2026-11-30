@@ -6,6 +6,7 @@
 //   restore восстанавливает копию в ПУСТУЮ базу и проверяет результат.
 //   drill   проверка восстановления: копия текущей базы разворачивается во временную пустую и проверяется. Базу не меняет.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { patients } from "../server/patients";
 import { exportBackup, parseBackup, restoreBackup, serializeBackup, verifyDatabase } from "../server/db/backup";
 import { newKey, parseKeyring } from "../server/db/crypto";
@@ -31,6 +32,22 @@ if (cmd === "setup") {
 
 if (!cmd || !["status", "backup", "restore", "drill"].includes(cmd)) usage();
 
+// Встроенную базу (PGlite) может держать открытой только один процесс. Если сервер MedSync запущен, второй процесс рискует
+// её испортить, поэтому команды отказываются работать. Копии в это время делает сам сервер (BACKUP_DIR).
+if (!process.env.DATABASE_URL) {
+  const port = Number(process.env.LISTEN_PORT ?? 8787);
+  const busy = await new Promise<boolean>((done) => {
+    const s = connect({ host: "127.0.0.1", port }, () => { s.destroy(); done(true); });
+    s.on("error", () => done(false));
+    s.setTimeout(1500, () => { s.destroy(); done(false); });
+  });
+  if (busy) {
+    console.error(`Сервер MedSync запущен (порт ${port}) и держит встроенную базу. Сначала остановите его (Ctrl+C в его окне).`);
+    console.error("Копии по расписанию сервер делает сам, если задан BACKUP_DIR (docs/DB_OPERATIONS.md, раздел 5).");
+    process.exit(1);
+  }
+}
+
 const ring = parseKeyring(process.env.DATA_KEYS);
 const db = await openFromEnv(process.env);
 try {
@@ -39,7 +56,7 @@ try {
 
   if (cmd === "status") {
     const v = await verifyDatabase(db, ring, patients);
-    console.log(`База: ${db.engine}. Приёмов: ${v.visits}, подписанных: ${v.signed}. Проблем целостности: ${v.problems.length}`);
+    console.log(`База: ${db.engine}. Приёмов: ${v.visits}, подписанных: ${v.signed}, пользователей: ${v.users}. Проблем целостности: ${v.problems.length}`);
     v.problems.forEach((p) => console.log("  -", p));
     process.exitCode = v.problems.length ? 1 : 0;
   }
@@ -56,7 +73,7 @@ try {
     if (!arg) usage();
     const r = await restoreBackup(db, parseBackup(readFileSync(arg, "utf-8")));
     const v = await verifyDatabase(db, ring, patients);
-    console.log(`Восстановлено приёмов: ${r.visits}. Проверка целостности: ${v.problems.length === 0 ? "успешно" : "ЕСТЬ ПРОБЛЕМЫ"}`);
+    console.log(`Восстановлено приёмов: ${r.visits}, пользователей: ${r.users}. Проверка целостности: ${v.problems.length === 0 ? "успешно" : "ЕСТЬ ПРОБЛЕМЫ"}`);
     v.problems.forEach((p) => console.log("  -", p));
     process.exitCode = v.problems.length ? 1 : 0;
   }
@@ -72,7 +89,7 @@ try {
       const v = await verifyDatabase(scratch, ring, patients);
       console.log(`Проверка восстановления: копия ${(text.length / 1024).toFixed(1)} КБ, восстановлено приёмов ${r.visits}, подписанных ${v.signed}, проблем целостности ${v.problems.length}, ${((Date.now() - started) / 1000).toFixed(1)} с.`);
       v.problems.forEach((p) => console.log("  -", p));
-      console.log(v.problems.length === 0 && r.visits === (await db.query<{ n: string }>("SELECT count(*) AS n FROM visits")).rows[0].n * 1 ? "РЕЗУЛЬТАТ: копия пригодна для восстановления." : "РЕЗУЛЬТАТ: копия НЕ прошла проверку.");
+      console.log(v.problems.length === 0 && r.visits === Number((await db.query<{ n: string }>("SELECT count(*) AS n FROM visits")).rows[0].n) ? "РЕЗУЛЬТАТ: копия пригодна для восстановления." : "РЕЗУЛЬТАТ: копия НЕ прошла проверку.");
       process.exitCode = v.problems.length === 0 ? 0 : 1;
     } finally {
       await scratch.close();

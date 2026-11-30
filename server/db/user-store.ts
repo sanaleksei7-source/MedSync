@@ -4,14 +4,14 @@ import { decrypt, encrypt, type Keyring } from "./crypto";
 import type { Queryable } from "./db";
 import type { UserRecord } from "../accounts";
 
-interface Row {
+export interface UserRow {
   id: string; username: string; name: string; role: string; password_hash: string; assigned_patients: string;
   disabled: boolean; setup: string | null; password_changed_at: string | null; key_id: string; secrets: Uint8Array;
 }
 
 const aad = (id: string) => `user:${id}`;
 
-export function rowToUser(ring: Keyring, r: Row): UserRecord {
+export function rowToUser(ring: Keyring, r: UserRow): UserRecord {
   const s = JSON.parse(decrypt(ring, r.key_id, r.secrets, aad(r.id))) as { totpSecret: string; pendingTotp?: string };
   return {
     id: r.id, username: r.username, name: r.name, role: r.role as UserRecord["role"], passwordHash: r.password_hash,
@@ -24,7 +24,7 @@ export function rowToUser(ring: Keyring, r: Row): UserRecord {
 }
 
 export async function loadUsers(db: Queryable, ring: Keyring): Promise<UserRecord[]> {
-  return (await db.query<Row>("SELECT * FROM users ORDER BY username")).rows.map((r) => rowToUser(ring, r));
+  return (await db.query<UserRow>("SELECT * FROM users ORDER BY username")).rows.map((r) => rowToUser(ring, r));
 }
 
 /** Создаёт или обновляет запись целиком. */
