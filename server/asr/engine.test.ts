@@ -1,6 +1,6 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { HttpWhisperEngine, MockEngine, SAMPLE_RATE, assertAllowedAsrUrl, engineFromEnv, isHallucination, isNonSpeechAnnotation, mergeTokens, pcmToWav, rms, wavToPcm } from "./engine";
+import { DeepgramEngine, HttpWhisperEngine, MockEngine, SAMPLE_RATE, assertAllowedAsrUrl, engineFromEnv, isHallucination, isNonSpeechAnnotation, mergeTokens, pcmToWav, rms, wavToPcm } from "./engine";
 
 const t: [string, boolean][] = [];
 const throws = (f: () => unknown) => { try { f(); return false; } catch { return true; } };
@@ -96,6 +96,49 @@ const badEng = new HttpWhisperEngine(`http://127.0.0.1:${(bad.address() as Addre
 t.push(["http error surfaces as error", await badEng.transcribe(pcm).then(() => false, () => true)]);
 bad.closeAllConnections();
 bad.close();
+
+// Deepgram против подставного fetch: проверяем запрос (адрес, ключ, настройки приватности) и разбор ответа
+{
+  let url = "";
+  let init: RequestInit | undefined;
+  const reply = (status: number, body: unknown) => (async (u: string | URL | Request, i?: RequestInit) => {
+    url = String(u);
+    init = i;
+    return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  const ok = { results: { channels: [{ alternatives: [{ transcript: "  Температура 37,8.  ", words: [
+    { word: "температура", punctuated_word: "Температура", confidence: 0.99 },
+    { word: "37,8", punctuated_word: "37,8.", confidence: 0.4321 },
+    { word: "лишнее", confidence: "x" },
+  ] }] }] } };
+  const dg = new DeepgramEngine("test-key", { fetchFn: reply(200, ok) });
+  const r = await dg.transcribe(pcm);
+  const u = new URL(url);
+  t.push(["deepgram: names itself and is marked as cloud", dg.name === "deepgram" && dg.kind === "cloud"]);
+  t.push(["deepgram: posts to api.deepgram.com /v1/listen by default", u.origin === "https://api.deepgram.com" && u.pathname === "/v1/listen"]);
+  t.push(["deepgram: Russian nova-3 by default", u.searchParams.get("model") === "nova-3" && u.searchParams.get("language") === "ru"]);
+  t.push(["deepgram: always opts out of model improvement", u.searchParams.get("mip_opt_out") === "true"]);
+  t.push(["deepgram: key goes in the Authorization header, never in the URL", (init?.headers as Record<string, string>).Authorization === "Token test-key" && !url.includes("test-key")]);
+  t.push(["deepgram: body is a WAV", Buffer.from(init?.body as Uint8Array).toString("latin1", 0, 4) === "RIFF"]);
+  t.push(["deepgram: transcript trimmed", r.text === "Температура 37,8."]);
+  t.push(["deepgram: words use punctuated form, rounded confidence, bad entries dropped", r.words?.length === 2 && r.words[1].w === "37,8." && r.words[1].p === 0.43]);
+  const eu = new DeepgramEngine("k", { region: "eu", model: "nova-3-medical", language: "multi", fetchFn: reply(200, ok) });
+  await eu.transcribe(pcm);
+  t.push(["deepgram: EU region and model/language are configurable", new URL(url).origin === "https://api.eu.deepgram.com" && new URL(url).searchParams.get("model") === "nova-3-medical" && new URL(url).searchParams.get("language") === "multi"]);
+  t.push(["deepgram: unknown region refused (the key cannot be sent elsewhere)", throws(() => new DeepgramEngine("k", { region: "evil.example" }))]);
+  t.push(["deepgram: odd model or language refused", throws(() => new DeepgramEngine("k", { model: "x&mip_opt_out=false" })) && throws(() => new DeepgramEngine("k", { language: "ru&x=1" }))]);
+  t.push(["deepgram: empty key refused", throws(() => new DeepgramEngine(" "))]);
+  const failed = new DeepgramEngine("k", { fetchFn: reply(401, { err_msg: "secret transcript text" }) });
+  const msg = await failed.transcribe(pcm).then(() => "", (e: Error) => e.message);
+  t.push(["deepgram: HTTP error reported by status only (body not copied into the message)", msg === "Deepgram returned 401"]);
+  const odd = new DeepgramEngine("k", { fetchFn: reply(200, { results: {} }) });
+  t.push(["deepgram: unexpected response is an error", await odd.transcribe(pcm).then(() => false, () => true)]);
+  t.push(["deepgram: needs the explicit acknowledgement", throws(() => engineFromEnv({ ASR_ENGINE: "deepgram", DEEPGRAM_API_KEY: "k" }))]);
+  t.push(["deepgram: with acknowledgement it starts", engineFromEnv({ ASR_ENGINE: "deepgram", DEEPGRAM_API_KEY: "k", DEEPGRAM_ACK_CLOUD: "1" })?.name === "deepgram"]);
+  t.push(["deepgram: refused on an internet-facing server without the production flag", throws(() => engineFromEnv({ ASR_ENGINE: "deepgram", DEEPGRAM_API_KEY: "k", DEEPGRAM_ACK_CLOUD: "1", PUBLIC_ORIGIN: "https://medsync.example.kg" }))]);
+  t.push(["deepgram: internet-facing server allowed only with DEEPGRAM_ALLOW_PRODUCTION=1", engineFromEnv({ ASR_ENGINE: "deepgram", DEEPGRAM_API_KEY: "k", DEEPGRAM_ACK_CLOUD: "1", PUBLIC_ORIGIN: "https://medsync.example.kg", DEEPGRAM_ALLOW_PRODUCTION: "1" })?.name === "deepgram"]);
+  t.push(["local and mock engines are not marked as cloud", new MockEngine().kind === "test" && new HttpWhisperEngine("http://127.0.0.1:9").kind === undefined]);
+}
 
 let n = 0;
 for (const [name, ok] of t) if (!ok) { n++; console.error("FAIL", name); }

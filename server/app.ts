@@ -264,7 +264,7 @@ export function createHandler(deps: Deps) {
       return send(res, 200, { ok: true }, { "Set-Cookie": `${COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${deps.secureCookie ? "; Secure" : ""}` });
     }
 
-    if (req.method === "GET" && url === "/api/me") return send(res, 200, { id: user.id, name: user.name, role: user.role, setup: user.setup ?? null });
+    if (req.method === "GET" && url === "/api/me") return send(res, 200, { id: user.id, name: user.name, role: user.role, setup: user.setup ?? null, asr: deps.asr ? (deps.asr.kind ?? "local") : null });
 
     // ---- учётная запись: смена пароля, второй фактор, экстренный доступ, управление пользователями ----
     const readBody = async (): Promise<Record<string, unknown> | null> => {

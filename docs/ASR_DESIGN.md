@@ -147,6 +147,9 @@ Tool: `npm run asr:eval -- <folder>` (`scripts/asr-eval.ts`, metrics in `server/
 | `ASR_ENGINE=mock` | labelled test strings instead of a model |
 | `ASR_CONFIDENCE=0` | do not request per-word confidence (about twice as fast on a weak CPU, no yellow highlights) |
 | `ASR_ALLOW_REMOTE=1` | allow a non-local https address; only with legal approval |
+| `ASR_ENGINE=deepgram` + `DEEPGRAM_API_KEY` + `DEEPGRAM_ACK_CLOUD=1` | **cloud** speech recognition by Deepgram (section 10); the server refuses to start without the acknowledgement |
+| `DEEPGRAM_REGION`, `DEEPGRAM_MODEL`, `DEEPGRAM_LANGUAGE` | `us` or `eu`; model (default `nova-3`); language (default `ru`) |
+| `DEEPGRAM_ALLOW_PRODUCTION=1` | needed in addition when `PUBLIC_ORIGIN` is set (internet-facing server); only with legal approval |
 
 Test tools: `npm run asr:smoke` (login and send a synthetic tone through the whole stack), `npm run asr:eval -- <folder>` (accuracy and speed on labelled recordings).
 
@@ -200,3 +203,24 @@ What got better: pharmacy words came closer (фурацелина, Ибупру�
 **Speed is the problem.** At about 7× real time, one minute of conversation takes about seven minutes to transcribe on this laptop CPU. That cannot keep up with a visit, so this model needs a GPU (step 2.3) or a different design. The `medium` model was not tested (not downloaded).
 
 **Reading.** A bigger model helps (error rate about a third lower, drug names 4 times better) but does not remove the need for the doctor to check every drug and number, and it is far too slow without a GPU. Drug suggestions and a formulary picker (steps 2.4 and 2.5) are still needed. The GPU test should use this same model and set.
+
+## 10. Deepgram (cloud) engine (2026-11-29)
+
+The owner asked to use Deepgram for speech recognition and speech synthesis. This section covers the recognition part, which is built. Speech synthesis is not built (see the end).
+
+**What changed.** `DeepgramEngine` in `server/asr/engine.ts` sends each speech segment to Deepgram's `/v1/listen` (WAV in the request body, key in the `Authorization` header) and maps the answer to the same result as the local engine, including per-word confidence. The local engine stays the default.
+
+**This breaks the local-only rule on purpose, so it is fenced.** Sections 1 and 4 say audio never leaves the clinic. With Deepgram it does. Therefore:
+- it starts only with `ASR_ENGINE=deepgram` **and** `DEEPGRAM_ACK_CLOUD=1` (the server refuses to start otherwise, with a message saying why);
+- on a server with `PUBLIC_ORIGIN` (internet-facing) it also needs `DEEPGRAM_ALLOW_PRODUCTION=1`, meant for after the lawyer's written approval;
+- the key can only be sent to `api.deepgram.com` or `api.eu.deepgram.com` (a fixed list; model and language are checked, so a setting cannot smuggle extra request parameters);
+- every request carries `mip_opt_out=true`; the page shows a red "Звук уходит в облако" warning whenever this engine is active; the eval script prints the engine and a cloud notice;
+- fictional data only, as everywhere else. Real patients are not allowed until the legal questions about sending audio abroad are answered (`docs/LEGAL_QUESTIONS_RU.md`).
+
+**What Deepgram says about data (from its documentation, summarised from a web search on 2026-11-29; read the pages before relying on this).** With `mip_opt_out=true` the request is not used to improve models and is kept only as long as needed to process it; metadata about the request (no audio, no text) is kept for 90 days. A regional endpoint (`api.eu.deepgram.com`) keeps processing in the EU, and Deepgram states that a full in-region guarantee needs both the regional endpoint and the opt-out. Deepgram does not say that residency protects against foreign legal process. Our code does not send audio anywhere except the chosen endpoint, and stores none.
+
+**Languages (from the same search; not tested by us).** Russian is supported by Nova-3, and a medical model, `nova-3-medical`, covers Russian in multilingual mode (`language=multi`). I did not find Kyrgyz in what the search returned. The exact parameter combinations should be checked against Deepgram's current documentation before use; the model and language are settings for that reason.
+
+**Not measured.** No Deepgram key was available when this was built, so no real request was sent. The engine is tested against a fake HTTP layer (22 checks in `server/asr/engine.test.ts`): address, key placement, privacy flag, fixed endpoint list, parsing, error handling, and the start-up refusals. How accurate it is on the owner's recordings (the 11 fictional takes, `small` model: 27 % word errors, 1 of 10 drug names) is unknown. Per-word confidence from Deepgram is on a different scale than whisper.cpp's, so the 0.7 highlight threshold must be recalibrated before the yellow highlights mean anything. To measure: `ASR_ENGINE=deepgram DEEPGRAM_API_KEY=... DEEPGRAM_ACK_CLOUD=1 npm run asr:eval -- <folder>` — this sends the recordings to Deepgram, so it needs the owner's explicit OK each time.
+
+**Speech synthesis (TTS): not needed, so not built (owner's decision, 2026-11-30).** Kept for reference. Correction, 2026-11-30: an earlier version of this note said Russian was not available. That was wrong: it was based on the older Aura-2 models (English, Spanish, German, French, Dutch, Italian, Japanese). Deepgram's newer **Flux TTS** (`/v2/speak`, streaming and batch) lists Russian as generally available, with nine voices named `flux-{voice}-ru` (Andrei, Kirill, Maxim, Mikhail, Nikolai, Vladimir, Natalia, Olga, Polina) and built-in reading of numbers, dates and abbreviations, on the US and EU endpoints (from a web search on 2026-11-30; check the docs before use, and listen to the voices on medical text before choosing one). Sending text to a TTS service is the same kind of cloud transfer as the speech recognition: fictional data only until the lawyer answers. There is still no place in the app that needs spoken output. Before building: what should be read aloud (for example a document read back for checking, or drug and dose confirmations), and when?

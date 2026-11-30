@@ -28,7 +28,7 @@ Legend: ✅ done · 🟡 partly done · ⬜ not started · 🚫 waiting on the o
 |---|---|---|---|
 | 0 — Housekeeping and decisions | 🟡 In progress | 2 / 7 | 0.1 CI result unchecked; 0.5 and 0.7 need the owner; 0.3 waits on the owner; 0.4 is a new question about laptops |
 | 1 — Laptop web app | 🟡 In progress | 1 / 6 | 1.2 done; 1.3 built, needs a real-microphone test; 1.1 built and checked at 1366×768 and 1920×1080 for the main screens (other screens still to check); 1.3 has a built capture path (works in Chrome, not tested with a real laptop microphone); the rest not started |
-| 2 — Speech quality | 🟡 In progress | 1 / 8 | 2.1 done: bigger model is clearly better (18 % word errors, 4/10 drugs) but too slow on CPU (about 7× real time), so the GPU test (2.3) is now the key question. `docs/ASR_DESIGN.md` sections 9 and 9.1 |
+| 2 — Speech quality | 🟡 In progress | 1 / 9 | 2.1 done: bigger model is clearly better (18 % word errors, 4/10 drugs) but too slow on CPU (about 7× real time), so the GPU test (2.3) is now the key question. `docs/ASR_DESIGN.md` sections 9 and 9.1 |
 | 3 — Real server foundation | 🟡 In progress | 3 / 7 | 3.1, 3.3 and 3.6 done; 3.4 built, waits on external write-once storage; 3.5 built, waits on review; 3.7 prepared, waits on the host; 3.2 built and tested on PGlite, waits on hosting choice (legal answer) to finish on a real PostgreSQL server |
 | 4 — Clinic deployment on laptops | ⬜ Not started | 0 / 6 | Proposed 2026-11-28; needs the answer to 0.4 |
 | 5 — Legal-gated integrations | 🚫 Waiting | 0 / 5 | Needs lawyer, Минздрав and vendor answers |
@@ -42,6 +42,7 @@ Evidence: 0.1 — all tests, the build and the secret scan passed before commit 
 ### Changelog
 | Date | Change |
 |---|---|
+| 2026-11-29 | Step 2.9 added: Deepgram engine for speech recognition built behind explicit opt-in (acknowledgement flag, production flag, fixed endpoints, privacy opt-out, red cloud warning on the page, eval script support); 22 tests against a fake service; not tried against the real service. TTS not built |
 | 2026-11-28 | Step 1.3 built (not finished): microphone chooser, microphone test with level bar, recording bar with timer, silence warning, plain error messages, interruption notice, close-page warning. Checked with a synthetic audio source in the browser pane; 19 new tests; real-microphone checks still needed |
 | 2026-11-28 | Step 1.2 done: idle sign-out with warning, full-page reset on sign-out, tabs sign out together, session-only login cookie, no-store app page in the proxy config, clipboard cleared on sign-out (best effort). Checked in the browser with 45 s limit and with a second user; tests pass |
 | 2026-11-28 | Step 1.1 built (not finished): laptop layout for the main screens, checked in the browser at 1366×768 and 1920×1080 — wider content, visit screen with transcript in view and an always-visible sign bar, larger small buttons, keyboard focus on facts. Other screens still to check. Build and secret scan pass |
@@ -95,6 +96,7 @@ Decides whether "record the whole conversation" is viable. The `small` model got
 | 2.6 | Decide speaker handling: manual buttons, two microphones, or server-side separation (test one) | Claude proposes, owner decides | Decision recorded | ⬜ |
 | 2.7 | Set the confidence threshold and the pass bars with practising doctors | Owner with doctors | Bars written in `docs/ASR_DESIGN.md` | ⬜ |
 | 2.8 | **Decision point:** if no model meets the bars on whole-conversation audio, switch to doctor dictation plus drug picker | Owner | Written decision | ⬜ |
+| 2.9 | Try Deepgram (cloud) as an alternative to the local model: run the owner's fictional recordings through it, compare word errors, drug names and numbers with `small` and `large-v3-turbo`, recalibrate the confidence threshold | Owner provides a key and approves each run, Claude measures | Comparison table in `docs/ASR_DESIGN.md`; the legal question about sending audio abroad is on the lawyer list | 🟡 Engine built 2026-11-29 and tested against a fake service (`docs/ASR_DESIGN.md` section 10); never run against the real service, no key yet. Speech synthesis (TTS) is not needed (owner, 2026-11-30): only recognition is used. (Deepgram's Flux TTS does have Russian voices; see `docs/ASR_DESIGN.md` section 10, if it is ever wanted.) |
 
 ## Stage 3 — Real server foundation (about 3–5 weeks)
 

@@ -18,8 +18,13 @@ export interface AsrResult {
   words?: AsrWord[];
 }
 
+/** Куда уходит звук: local — на компьютер клиники; cloud — во внешний облачный сервис; test — никуда (заглушка). */
+export type AsrKind = "local" | "cloud" | "test";
+
 export interface AsrEngine {
   readonly name: string;
+  /** Без значения считается local. От этого зависит предупреждение на странице записи. */
+  readonly kind?: AsrKind;
   /** PCM 16 кГц, моно, Int16. Возвращает текст сегмента и, если сервис умеет, уверенность по словам. */
   transcribe(pcm: Int16Array): Promise<AsrResult>;
 }
@@ -147,6 +152,7 @@ export function mergeTokens(tokens: { word: string; probability: number }[]): As
 /** Для проверки цепочки микрофон → сервер без модели. Текст помечен явно. */
 export class MockEngine implements AsrEngine {
   readonly name = "mock";
+  readonly kind = "test" as const;
   private n = 0;
   async transcribe(pcm: Int16Array): Promise<AsrResult> {
     this.n++;
@@ -181,8 +187,79 @@ export class HttpWhisperEngine implements AsrEngine {
   }
 }
 
+// ---- Deepgram (облако): только по явному согласию, только вымышленные данные ----
+
+/** Адреса, на которые разрешено отправлять звук и ключ. Любой другой адрес отвергается, чтобы ключ и записи не ушли чужому серверу. */
+const DEEPGRAM_BASES: Record<string, string> = { us: "https://api.deepgram.com", eu: "https://api.eu.deepgram.com" };
+
+export interface DeepgramOptions {
+  /** nova-3 (по умолчанию) или, например, nova-3-medical; язык ru, для medical-multilingual — multi. Названия и сочетания проверять по документации Deepgram. */
+  model?: string;
+  language?: string;
+  /** us или eu: где Deepgram обрабатывает запрос. */
+  region?: string;
+  timeoutMs?: number;
+  /** Для тестов: подставной fetch. */
+  fetchFn?: typeof fetch;
+}
+
+/**
+ * Deepgram: POST /v1/listen с WAV в теле, ключ в заголовке Authorization. Звук уходит на серверы Deepgram, поэтому:
+ *  - всегда mip_opt_out=true (запрос не используется для улучшения моделей и не покидает регион);
+ *  - запись не сохраняется нами; у Deepgram остаются только метаданные запроса (без звука и текста, по их документации — 90 дней);
+ *  - включается только вместе с DEEPGRAM_ACK_CLOUD=1 (см. engineFromEnv).
+ */
+export class DeepgramEngine implements AsrEngine {
+  readonly name = "deepgram";
+  readonly kind = "cloud" as const;
+  private base: string;
+  private model: string;
+  private language: string;
+  private timeoutMs: number;
+  private fetchFn: typeof fetch;
+  constructor(private apiKey: string, opts: DeepgramOptions = {}) {
+    if (!apiKey.trim()) throw new Error("Не задан DEEPGRAM_API_KEY");
+    const region = opts.region ?? "us";
+    const base = DEEPGRAM_BASES[region];
+    if (!base) throw new Error(`DEEPGRAM_REGION: допустимо ${Object.keys(DEEPGRAM_BASES).join(" или ")}`);
+    this.base = base;
+    this.model = opts.model ?? "nova-3";
+    this.language = opts.language ?? "ru";
+    if (!/^[a-z0-9.-]{1,40}$/i.test(this.model) || !/^[a-z-]{1,12}$/i.test(this.language)) throw new Error("Некорректные DEEPGRAM_MODEL или DEEPGRAM_LANGUAGE");
+    this.timeoutMs = opts.timeoutMs ?? 60_000;
+    this.fetchFn = opts.fetchFn ?? fetch;
+  }
+  async transcribe(pcm: Int16Array): Promise<AsrResult> {
+    const q = new URLSearchParams({ model: this.model, language: this.language, punctuate: "true", smart_format: "true", mip_opt_out: "true" });
+    const r = await this.fetchFn(`${this.base}/v1/listen?${q}`, {
+      method: "POST",
+      headers: { Authorization: `Token ${this.apiKey}`, "Content-Type": "audio/wav" },
+      body: new Uint8Array(pcmToWav(pcm)),
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    if (!r.ok) throw new Error(`Deepgram returned ${r.status}`); // тело ответа не логируем: в нём может быть распознанный текст
+    const data = (await r.json()) as { results?: { channels?: { alternatives?: { transcript?: unknown; words?: { word?: unknown; punctuated_word?: unknown; confidence?: unknown }[] }[] }[] } };
+    const alt = data.results?.channels?.[0]?.alternatives?.[0];
+    if (!alt || typeof alt.transcript !== "string") throw new Error("Deepgram returned an unexpected response");
+    const result: AsrResult = { text: alt.transcript.trim() };
+    const words = (alt.words ?? [])
+      .map((x) => ({ w: typeof x.punctuated_word === "string" ? x.punctuated_word : x.word, p: x.confidence }))
+      .filter((x): x is AsrWord => typeof x.w === "string" && x.w.length > 0 && typeof x.p === "number")
+      .map((x) => ({ w: x.w, p: Math.round(x.p * 100) / 100 }));
+    if (words.length > 0) result.words = words;
+    return result;
+  }
+}
+
 export function engineFromEnv(env: NodeJS.ProcessEnv): AsrEngine | null {
   if (env.ASR_ENGINE === "mock") return new MockEngine();
+  if (env.ASR_ENGINE === "deepgram") {
+    if (env.DEEPGRAM_ACK_CLOUD !== "1")
+      throw new Error("ASR_ENGINE=deepgram отправляет звук разговоров на серверы Deepgram. Только вымышленные данные и только после юридического разрешения. Подтвердите, что понимаете это: DEEPGRAM_ACK_CLOUD=1");
+    if (env.PUBLIC_ORIGIN && env.DEEPGRAM_ALLOW_PRODUCTION !== "1")
+      throw new Error("Deepgram не включается на сервере, открытом в интернет (PUBLIC_ORIGIN), пока нет юридического разрешения. Если оно есть: DEEPGRAM_ALLOW_PRODUCTION=1");
+    return new DeepgramEngine(env.DEEPGRAM_API_KEY ?? "", { model: env.DEEPGRAM_MODEL, language: env.DEEPGRAM_LANGUAGE, region: env.DEEPGRAM_REGION });
+  }
   if (env.ASR_URL) return new HttpWhisperEngine(env.ASR_URL, env.ASR_ALLOW_REMOTE === "1", env.ASR_CONFIDENCE !== "0");
   return null;
 }

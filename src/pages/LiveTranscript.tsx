@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { docs, type DocType } from "../data/script";
 import type { VisitView } from "../domain/visit";
-import { api, apiAudio, ApiError } from "../api";
+import { api, apiAudio, ApiError, type Me } from "../api";
 import { CAPTURE_RATE, captureSupported, listInputs, startCapture, type Capture } from "../audio/capture";
 import { LevelMeter, describeMicError, type MicInput } from "../audio/mic";
 import { Segmenter, toInt16 } from "../audio/segmenter";
@@ -58,6 +58,11 @@ export default function LiveTranscript({
   const [micName, setMicName] = useState("");
   const [perm, setPerm] = useState<string>("unknown");
   const meter = useRef<LevelMeter | null>(null);
+  // Куда уходит звук: от этого зависит предупреждение. Пока не знаем — показываем строгий вариант.
+  const [asrKind, setAsrKind] = useState<Me["asr"] | undefined>(undefined);
+  useEffect(() => {
+    api<Me>("GET", "/api/me").then((m) => setAsrKind(m.asr ?? null), () => undefined);
+  }, []);
 
   // Пока идёт запись, приложение не выходит само при бездействии: врач говорит с пациентом, а не нажимает кнопки.
   useEffect(() => (recording ? holdSession() : undefined), [recording]);
@@ -270,9 +275,21 @@ export default function LiveTranscript({
         <h1 className="text-xl font-semibold">Живая запись <span className="text-sm font-normal text-amber-700">(эксперимент)</span></h1>
         <button onClick={() => { stop(); onBack(); }} className="rounded border px-3 py-1 text-sm">Назад</button>
       </div>
+      {asrKind === "cloud" && (
+        <div role="alert" className="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-900">
+          <b>Звук уходит в облако.</b> Распознавание выполняет внешний сервис Deepgram: ваша речь передаётся на его серверы
+          (запрос помечен «не использовать для обучения моделей», но он всё равно покидает компьютер клиники). Говорите
+          <b> только вымышленные данные</b>. Для настоящих пациентов это запрещено, пока юрист не подтвердит, что так можно.
+        </div>
+      )}
       <div className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-        Звук обрабатывается только сервисом распознавания на компьютере клиники (адрес <code>ASR_URL</code>) и нигде не
-        сохраняется. Только вымышленные данные: проверка на ошибки и юридическое разрешение ещё не пройдены.
+        {asrKind === "cloud" ? (
+          <>Звук обрабатывает облачный сервис Deepgram, а не компьютер клиники; у нас он нигде не сохраняется.</>
+        ) : (
+          <>Звук обрабатывается только сервисом распознавания на компьютере клиники (адрес <code>ASR_URL</code>) и нигде не
+          сохраняется.</>
+        )}{" "}
+        Только вымышленные данные: проверка на ошибки и юридическое разрешение ещё не пройдены.
         Распознавание ошибается, особенно в названиях препаратов и числах — <b>проверьте и поправьте каждую строку</b>{" "}
         перед составлением документа. Кнопка «Составить документ» отправляет текст языковой модели (Anthropic) — это отдельный
         шаг, он тоже допустим только для вымышленных данных.

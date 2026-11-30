@@ -4,16 +4,18 @@
 // WAV: PCM 16 бит, моно, 16000 Гц. Только вымышленные записи: реальных пациентов сюда не класть.
 import { readdirSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HttpWhisperEngine, SAMPLE_RATE, isHallucination, isNonSpeechAnnotation, wavToPcm } from "../server/asr/engine";
+import { SAMPLE_RATE, engineFromEnv, isHallucination, isNonSpeechAnnotation, wavToPcm } from "../server/asr/engine";
 import { DRUG_LEXICON } from "../server/asr/lexicon";
 import { cer, hallucinationPerMinute, negationDiff, numberRecall, termRecall, wer } from "../server/asr/metrics";
 
 const dir = process.argv[2];
-if (!dir || !process.env.ASR_URL) {
-  console.error("Использование: ASR_URL=http://127.0.0.1:8080 npm run asr:eval -- <папка с wav и txt>");
+const engine = dir ? engineFromEnv(process.env) : null;
+if (!dir || !engine) {
+  console.error("Использование: ASR_URL=http://127.0.0.1:8080 npm run asr:eval -- <папка с wav и txt>
+(или ASR_ENGINE=deepgram с DEEPGRAM_API_KEY и DEEPGRAM_ACK_CLOUD=1: звук записей уйдёт в Deepgram, только вымышленные записи)");
   process.exit(1);
 }
-const engine = new HttpWhisperEngine(process.env.ASR_URL, process.env.ASR_ALLOW_REMOTE === "1", process.env.ASR_CONFIDENCE !== "0");
+console.log(`Движок: ${engine.name}${engine.kind === "cloud" ? " (ОБЛАКО: записи отправляются во внешний сервис)" : ""}`);
 const CHUNK = 25 * SAMPLE_RATE;
 
 async function transcribeFile(path: string) {
