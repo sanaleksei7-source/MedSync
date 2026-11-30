@@ -80,7 +80,10 @@ async function readJson(req: http.IncomingMessage): Promise<unknown> {
     if (size > 1_000_000) throw new Error("too large");
     chunks.push(c as Buffer);
   }
-  return JSON.parse(Buffer.concat(chunks).toString("utf-8"));
+  const v: unknown = JSON.parse(Buffer.concat(chunks).toString("utf-8"));
+  // Все точки API ждут объект. null, массив, число или строка — это ошибка запроса (400), а не падение сервера (найдено шагом 6.2).
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("not an object");
+  return v;
 }
 
 async function readRaw(req: http.IncomingMessage, limit: number): Promise<Buffer> {

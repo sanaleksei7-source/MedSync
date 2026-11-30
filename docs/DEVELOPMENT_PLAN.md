@@ -151,7 +151,7 @@ Start each only after the matching answer arrives; design notes already exist in
 | # | Step | Who | Done when | Status |
 |---|---|---|---|---|
 | 6.1 | Add a code scanner (Semgrep) to CI; pin GitHub Actions to commit versions; software bill of materials | Claude | Scanner runs on every push | ⬜ |
-| 6.2 | Authorization, replay and session tests for the API; fuzzing of the audio and API endpoints | Claude | Tests pass | ⬜ |
+| 6.2 | Authorization, replay and session tests for the API; fuzzing of the audio and API endpoints | Claude | Tests pass | ✅ 2026-11-30: `server/security.test.ts` (33 checks, part of `npm test`): access matrix of 6 roles × 20 endpoints (120 pairs) including a user who has not finished setup; another doctor's visit gives the same 404 as a missing one; sessions end after 15 minutes idle and 8 hours in total; logout, refresh-token replay, cookie/token mixing, CSRF, foreign Origin and Host, old one-time codes all refused; seeded fuzzing of 800 JSON bodies, 88 audio uploads and 352 URLs with no server error and no stack traces; audit chain intact afterwards. Found and fixed one crash (non-object JSON bodies gave 500 on three routes). Not covered: real attacks over the network and the browser side (6.4, 6.5) |
 | 6.3 | Language-model attack tests re-run with the real model; extraction test set grown | Claude, needs API key | Results recorded | ⬜ |
 | 6.4 | Browser-side security review (session handling, storage, content security policy, cross-site scripting, shared-laptop behaviour) | Ext | No open critical or high findings | ⬜ |
 | 6.5 | Independent penetration test, tested from the internet, of the web app, API and infrastructure; fix and retest | Ext | Report with no open critical or high findings | ⬜ |

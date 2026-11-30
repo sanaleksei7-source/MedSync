@@ -56,7 +56,7 @@ Details and decision records: `docs/PHASE1_ARCHITECTURE.md`.
 
 ### Phase 3 — Verification
 - ⬜ Automated SAST/DAST on staging, dependency, container and IaC scans
-- ⬜ Authorization matrix, IDOR, session, MFA, audit-tamper and replay tests
+- ✅ Authorization matrix, IDOR, session, MFA, audit-tamper and replay tests — done 2026-11-30 (dev plan 6.2, `server/security.test.ts`, 33 checks in `npm test`): 120 role × endpoint pairs, another doctor's visit indistinguishable from a missing one, session idle and absolute expiry, logout and token replay, cookie/token mixing, CSRF, foreign Origin and Host, expired one-time codes; fuzzing of 800 malformed JSON bodies, 88 audio uploads and 352 odd URLs with no server error. Audit-tamper tests are in `server/audit.test.ts` and `server/db/db.test.ts` (3.4). Found and fixed one crash: non-object JSON bodies gave 500 on three routes
 - ⬜ LLM red-teaming: prompt injection, invented diagnoses or doses, prompt exfiltration, Russian/Kyrgyz/mixed input
 - 🚫 Independent penetration test and re-test (external firm)
 - 🚫 Independent code review of auth, signing, audit log and data access
@@ -120,6 +120,7 @@ Details and decision records: `docs/PHASE1_ARCHITECTURE.md`.
 | 2026-11-30 | Backups (dev plan 4.6, part): the running server makes encrypted backups on a schedule, each restore-checked in memory before saving (decryption, signed-document hashes, audit chain, accounts); failures raise an alert; backups now include user accounts (second-factor secrets stay encrypted). Clean shutdown so the embedded database is not corrupted (it was on 2026-11-30 when a server was killed: fictional visits lost). Still open: off-device copy, key custody, RPO/RTO |
 | 2026-11-30 | Clinical-safety logic (dev plan 2.4): the allergy check now takes drug groups from the formulary, so trade names (Флемоксин, Аугментин, Кардиомагнил) are caught, an allergy written as a group («пенициллины») works, and short names (Но-шпа) cannot match unrelated words; a dose not among the drug's strengths gets a «проверьте» note. Same server-side enforcement as before. Still a demo formulary, not checked by a pharmacist: the real one and the hazard analysis (6.8) remain open |
 | 2026-11-30 | Clinical-safety logic (dev plan 2.5): prescriptions are picked from the formulary, not taken from recognised speech. The server accepts only formulary drugs and strengths, checks picks against allergies by formulary group and blocks signing until a conflicting pick is removed or explicitly confirmed (logged). Picks are encrypted with the visit; the audit log records counts only, no drug names. Still the demo formulary; hazard analysis (6.8) open |
+| 2026-11-30 | Security tests (dev plan 6.2): new `server/security.test.ts` (access matrix over every role and endpoint, IDOR, session expiry and replay, CSRF, Origin and Host, seeded fuzzing of JSON, audio and URLs). Found a crash: a body that is valid JSON but not an object (`null`, `[]`, a number) made `/api/login`, `/api/token/refresh` and `POST /api/visits` answer 500; `readJson` now accepts only objects (400 otherwise). |
 
 How this tracker is maintained: whenever a security task lands, its line above changes status, the counts in the phase summary are updated, the evidence list gets what was checked and how, and a row is added to the changelog.
 
