@@ -7,14 +7,18 @@ on:
 permissions:
   contents: read
 
+# Все действия закреплены за конкретным коммитом (шаг 6.1): тег можно переписать, коммит — нет.
+# Обновления предлагает Dependabot (.github/dependabot.yml, раздел github-actions).
 jobs:
   build-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npm run build
@@ -22,13 +26,47 @@ jobs:
       - run: npm run scan
       - name: Dependency audit
         run: npm audit --audit-level=high
+      # Список всех пакетов (SBOM, CycloneDX): что входит в приложение и что нужно только для разработки.
+      - name: SBOM
+        run: |
+          npm sbom --sbom-format cyclonedx --omit dev > sbom-runtime.cdx.json
+          npm sbom --sbom-format cyclonedx > sbom-all.cdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom-*.cdx.json
+          retention-days: 90
+
+  semgrep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Semgrep 1.185.0
+        run: |
+          python3 -m venv /tmp/semgrep
+          /tmp/semgrep/bin/pip install --quiet semgrep==1.185.0
+      # Наборы правил: общие ошибки JS/TS и Node.js, React, секреты, OWASP Top 10. Без отправки статистики.
+      - name: Scan
+        run: |
+          /tmp/semgrep/bin/semgrep scan --metrics=off --quiet \
+            --config p/javascript --config p/typescript --config p/react --config p/nodejsscan \
+            --config p/secrets --config p/owasp-top-ten \
+            --exclude node_modules --exclude dist --exclude android \
+            --json --output semgrep.json || true
+      - name: Report
+        env:
+          SEMGREP_FAIL_ON: ""
+        run: node scripts/semgrep-report.mjs semgrep.json
 
   gitleaks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@v2
+          persist-credentials: false
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -17,6 +17,7 @@
     "db:restore": "tsx --env-file-if-exists=.env scripts/db.ts restore",
     "db:drill": "tsx --env-file-if-exists=.env scripts/db.ts drill",
     "scan": "tsx scripts/scan.ts",
+    "sbom": "npm sbom --sbom-format cyclonedx --omit dev",
     "check:site": "tsx scripts/check-site.ts",
     "release": "tsx scripts/release.ts",
     "health": "tsx scripts/health.ts",
