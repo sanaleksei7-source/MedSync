@@ -5,7 +5,7 @@
 // (расшифровка всех строк, хэши подписанных документов, цепочка журнала аудита, учётные записи). Непроверенная копия не
 // сохраняется. Старые копии удаляются только после успешной новой и только свои (по шаблону имени).
 import { existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, resolve, win32 } from "node:path";
 import type { Patient } from "../../src/domain/patient";
 import { exportBackup, parseBackup, restoreBackup, serializeBackup, verifyDatabase } from "./backup";
 import type { Keyring } from "./crypto";
@@ -32,6 +32,11 @@ export interface BackupResult {
 // Время в имени — UTC, с буквой Z в конце, чтобы это было видно. Прежние имена без Z тоже считаются своими.
 const NAME = /^medsync-backup-\d{8}-\d{6}Z?\.json$/;
 
+// Пути вида C:\... разбираются по правилам Windows на любой системе. Иначе на Linux (CI, сервер у хостинга) path.resolve
+// считает их относительными и приписывает текущую папку, и проверки «тот же диск» и «внутри папки базы» не срабатывают.
+const isWinPath = (p: string) => /^[a-z]:[\\/]/i.test(p);
+const resolvePath = (p: string) => (isWinPath(p) ? win32.resolve(p) : resolve(p));
+
 /** BACKUP_DIR — куда класть копии (без него копий по расписанию нет); BACKUP_EVERY_MINUTES (60); BACKUP_KEEP (48). */
 export function policyFromEnv(env: NodeJS.ProcessEnv): BackupPolicy | null {
   const dir = env.BACKUP_DIR?.trim();
@@ -40,16 +45,17 @@ export function policyFromEnv(env: NodeJS.ProcessEnv): BackupPolicy | null {
   const keep = env.BACKUP_KEEP ? Number(env.BACKUP_KEEP) : 48;
   if (!Number.isInteger(every) || every < 5 || every > 24 * 60) throw new Error("BACKUP_EVERY_MINUTES: целое число от 5 до 1440");
   if (!Number.isInteger(keep) || keep < 3 || keep > 10_000) throw new Error("BACKUP_KEEP: целое число от 3 до 10000");
-  return { dir: resolve(dir), everyMs: every * 60_000, keep };
+  return { dir: resolvePath(dir), everyMs: every * 60_000, keep };
 }
 
 /** Предупреждения о месте хранения: копии в той же папке, что и база, или в OneDrive не защищают от главных рисков. */
 export function placementWarnings(policy: BackupPolicy, dbDir: string | undefined): string[] {
   const w: string[] = [];
-  const d = policy.dir.toLowerCase();
-  if (dbDir && d.startsWith(resolve(dbDir).toLowerCase())) w.push("копии лежат внутри папки базы: при её потере пропадут и они");
+  const d = resolvePath(policy.dir).toLowerCase();
+  const db = dbDir ? resolvePath(dbDir).toLowerCase() : undefined;
+  if (db && d.startsWith(db)) w.push("копии лежат внутри папки базы: при её потере пропадут и они");
   if (d.includes("onedrive")) w.push("копии лежат в папке OneDrive: синхронизация может блокировать файлы, а данные уходят в облако Microsoft");
-  if (/^[a-z]:\\/.test(d) && dbDir && /^[a-z]:\\/i.test(resolve(dbDir)) && d[0] === resolve(dbDir).toLowerCase()[0])
+  if (db && isWinPath(d) && isWinPath(db) && d[0] === db[0])
     w.push("копии на том же диске, что и база: при отказе диска пропадёт всё. Нужна ещё копия на другом устройстве");
   return w;
 }
