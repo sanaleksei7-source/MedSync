@@ -16,9 +16,11 @@ export default function History({ onOpen }: { onOpen: (id: string) => void }) {
   if (error) return <p className="text-sm text-red-600">{error}</p>;
   if (!entries) return <p className="text-sm text-slate-500">Загрузка…</p>;
 
-  // Продолжить можно только неподписанный приём, у которого уже есть черновик документа.
+  // Черновик можно продолжить, подписанный документ — открыть, распечатать или сохранить в PDF.
   const open = (e: VisitSummary) =>
-    e.status === "draft" && e.hasDraft ? (
+    e.status === "signed" ? (
+      <button onClick={() => onOpen(e.id)} className="rounded border px-3 py-1.5 text-sm text-teal-700 md:px-2 md:py-0.5">Открыть</button>
+    ) : e.hasDraft ? (
       <button onClick={() => onOpen(e.id)} className="rounded border px-3 py-1.5 text-sm text-teal-700 md:px-2 md:py-0.5">Продолжить</button>
     ) : null;
 

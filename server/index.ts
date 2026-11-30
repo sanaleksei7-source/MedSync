@@ -103,6 +103,8 @@ const handler = createHandler({
   hsts: publicOrigin !== null,
   ipKey: createHash("sha256").update(`ip-tag:${process.env.DATA_KEYS ?? ""}`).digest("hex"),
   ...(onAlert ? { onAlert } : {}),
+  // Реквизиты для печатных документов (шаг 4.4). Без них в шапке будет «Клиника (демо)».
+  ...(process.env.CLINIC_NAME ? { clinic: { name: process.env.CLINIC_NAME.slice(0, 200), ...(process.env.CLINIC_ADDRESS ? { address: process.env.CLINIC_ADDRESS.slice(0, 300) } : {}), ...(process.env.CLINIC_PHONE ? { phone: process.env.CLINIC_PHONE.slice(0, 50) } : {}) } } : {}),
   secureCookie: process.env.NODE_ENV === "production" || publicOrigin !== null,
   dummyHash: await hashPassword("dummy-password-for-timing"),
 });

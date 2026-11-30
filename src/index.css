@@ -33,3 +33,46 @@
 .safe-bottom {
   padding-bottom: env(safe-area-inset-bottom);
 }
+
+/* Печать и PDF подписанных документов (шаг 4.4): лист A4, только сам документ, номера страниц внизу. */
+@page {
+  size: A4;
+  margin: 18mm 16mm 20mm 20mm;
+  @bottom-center {
+    content: "Страница " counter(page) " из " counter(pages);
+    font: 9pt "Times New Roman", Times, serif;
+    color: #333;
+  }
+}
+@media print {
+  html,
+  body {
+    background: #fff !important;
+  }
+  .signed-doc {
+    font-family: "Times New Roman", Times, serif;
+    font-size: 12pt;
+    color: #000;
+  }
+  .signed-doc h1 {
+    font-size: 14pt;
+  }
+  .signed-doc .text-sm {
+    font-size: 12pt;
+  }
+  .signed-doc .text-xs {
+    font-size: 10pt;
+  }
+  /* Раздел и блок подписи не разрываются между страницами. */
+  .doc-section,
+  .doc-signature {
+    break-inside: avoid;
+  }
+  .doc-section h2 {
+    break-after: avoid;
+  }
+  .doc-sample {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

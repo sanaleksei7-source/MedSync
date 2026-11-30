@@ -6,6 +6,7 @@ import LiveTranscript from "./LiveTranscript";
 import { api, ApiError } from "../api";
 import { blockingConflicts, finalizeSections, keyOf, uncheckedKeys, type Action, type Decision } from "../domain/rules";
 import type { VisitView } from "../domain/visit";
+import SignedDocument, { pdfTitle, type Clinic } from "./SignedDocument";
 import type { PatientView } from "../domain/patient";
 import { isTypingTarget, stepIndex, visitShortcut } from "../ui/shortcuts";
 import { Kbd, ShortcutHelp } from "../ui/KeyHelp";
@@ -15,7 +16,7 @@ const plural = (n: number) =>
 const actionLabel: Record<Action, string> = { kept: "Оставлено", removed: "Убрано", edited: "Исправлено" };
 const lineOpLabel = { asr: "Распознано", add: "Добавлено вручную", edit: "Исправлено", delete: "Удалено", speaker: "Сменён говорящий" } as const;
 
-export default function Appointment({ resumeId, onResumed }: { resumeId: string | null; onResumed: () => void }) {
+export default function Appointment({ resumeId, onResumed, clinic }: { resumeId: string | null; onResumed: () => void; clinic: Clinic }) {
   const [live, setLive] = useState(false);
   const [visit, setVisit] = useState<VisitView | null>(null);
   const [resumed, setResumed] = useState(false);
@@ -56,7 +57,7 @@ export default function Appointment({ resumeId, onResumed }: { resumeId: string 
     }
   };
 
-  if (visit) return <Session key={visit.id} initial={visit} resumed={resumed} onBack={() => setVisit(null)} />;
+  if (visit) return <Session key={visit.id} initial={visit} resumed={resumed} clinic={clinic} onBack={() => setVisit(null)} />;
   if (live && patient) return <LiveTranscript patientId={patient.id} onBack={() => setLive(false)} onDraft={(v) => { setResumed(false); setVisit(v); }} />;
   if (resumeId) return <p className="text-sm text-slate-500">Открываю приём…</p>;
   return (
@@ -88,7 +89,7 @@ export default function Appointment({ resumeId, onResumed }: { resumeId: string 
   );
 }
 
-function Session({ initial, resumed, onBack }: { initial: VisitView; resumed: boolean; onBack: () => void }) {
+function Session({ initial, resumed, clinic, onBack }: { initial: VisitView; resumed: boolean; clinic: Clinic; onBack: () => void }) {
   const [visit, setVisit] = useState(initial);
   const patient = visit.patient;
   const type = visit.docType;
@@ -285,32 +286,22 @@ function Session({ initial, resumed, onBack }: { initial: VisitView; resumed: bo
     </div>
   );
 
+  // Печать и «Сохранить как PDF»: на время печати заголовок страницы = имя будущего файла.
+  const printDoc = () => {
+    const before = document.title;
+    document.title = pdfTitle(visit);
+    window.addEventListener("afterprint", () => { document.title = before; }, { once: true });
+    window.print();
+  };
+
   if (visit.status === "signed")
     return (
       <div className="space-y-4">
-        <article className="max-w-3xl rounded bg-white p-4 shadow-sm md:p-6 print:shadow-none">
-          <h1 className="text-lg font-semibold">{docs[type].title}</h1>
-          <p className="mb-3 text-sm text-slate-600">
-            {patient.name} · ПИН <span className="font-mono">{formatPin(patient.pin)}</span>
-          </p>
-          {finalSections.map((s) => (
-            <div key={s.title} className="mb-2">
-              <h3 className="text-sm font-semibold text-slate-600">{s.title}</h3>
-              <ul className="list-disc pl-5 text-sm">{s.lines.map((t) => <li key={t}>{t}</li>)}</ul>
-            </div>
-          ))}
-          <div className="mt-4 border-t pt-3 text-xs text-slate-600">
-            <div className="font-medium text-teal-700">Подписано (демо — НЕ электронная цифровая подпись, юридической силы не имеет)</div>
-            <div>Врач: {sig?.signer}</div>
-            <div>Схема: {sig?.scheme}</div>
-            <div>Время: {sig ? new Date(sig.signedAt).toLocaleString("ru-RU") : ""}</div>
-            <div className="break-all font-mono">SHA-256: {sig?.hash}</div>
-          </div>
-        </article>
+        <SignedDocument visit={visit} lines={finalSections} clinic={clinic} />
         {!sent ? (
           <div className="flex flex-col gap-2 sm:flex-row print:hidden">
             <button autoFocus onClick={() => setSent(true)} className="rounded bg-teal-600 px-4 py-3 text-sm text-white sm:py-2">Отправить в медкарту</button>
-            <button onClick={() => window.print()} className="rounded border px-4 py-3 text-sm sm:py-2">Печать / PDF</button>
+            <button onClick={printDoc} className="rounded border px-4 py-3 text-sm sm:py-2">Печать / PDF</button>
           </div>
         ) : (
           <div className="space-y-2 print:hidden">
@@ -318,7 +309,7 @@ function Session({ initial, resumed, onBack }: { initial: VisitView; resumed: bo
               Отправлено в медкарту пациента (демо: реальной интеграции с Түндүк пока нет, данные никуда не уходят).
             </p>
             <div className="flex flex-col gap-2 sm:flex-row">
-              <button onClick={() => window.print()} className="rounded border px-4 py-3 text-sm sm:py-2">Печать / PDF</button>
+              <button onClick={printDoc} className="rounded border px-4 py-3 text-sm sm:py-2">Печать / PDF</button>
               <button autoFocus onClick={onBack} className="rounded bg-teal-600 px-4 py-3 text-sm text-white sm:py-2">Новый документ</button>
             </div>
           </div>

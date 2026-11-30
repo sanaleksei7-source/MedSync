@@ -34,6 +34,8 @@ export interface Deps {
   /** Сохраняет изменённую учётную запись (в базу). Без него изменения живут только в памяти. */
   persistUser?: (u: UserRecord) => void | Promise<void>;
   breakGlass?: BreakGlass;
+  /** Реквизиты клиники для шапки печатных документов (CLINIC_NAME, CLINIC_ADDRESS, CLINIC_PHONE). */
+  clinic?: { name: string; address?: string; phone?: string };
   /** Сервер за обратным прокси на этом же компьютере: адрес клиента берётся из X-Forwarded-For (см. net.clientIp). */
   trustProxy?: boolean;
   /** Сайт открыт по https: добавлять Strict-Transport-Security. */
@@ -264,7 +266,7 @@ export function createHandler(deps: Deps) {
       return send(res, 200, { ok: true }, { "Set-Cookie": `${COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${deps.secureCookie ? "; Secure" : ""}` });
     }
 
-    if (req.method === "GET" && url === "/api/me") return send(res, 200, { id: user.id, name: user.name, role: user.role, setup: user.setup ?? null, asr: deps.asr ? (deps.asr.kind ?? "local") : null });
+    if (req.method === "GET" && url === "/api/me") return send(res, 200, { id: user.id, name: user.name, role: user.role, setup: user.setup ?? null, asr: deps.asr ? (deps.asr.kind ?? "local") : null, clinic: deps.clinic ?? { name: "Клиника (демо)" } });
 
     // ---- учётная запись: смена пароля, второй фактор, экстренный доступ, управление пользователями ----
     const readBody = async (): Promise<Record<string, unknown> | null> => {

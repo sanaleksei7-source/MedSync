@@ -116,4 +116,6 @@ export interface Me {
   setup?: "password" | "totp" | null;
   /** Куда уходит звук при живой записи: на компьютер клиники, в облако, или никуда (заглушка). null — распознавание не настроено. */
   asr?: "local" | "cloud" | "test" | null;
+  /** Реквизиты клиники для печатных документов. */
+  clinic?: { name: string; address?: string; phone?: string };
 }

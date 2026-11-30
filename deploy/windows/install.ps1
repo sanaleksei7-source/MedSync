@@ -57,6 +57,11 @@ STATIC_DIR=$Root\current\dist
 SIGNING_DEMO_KEY=$signKey
 AUDIT_RETENTION_YEARS=5
 
+# Реквизиты клиники для шапки печатных документов:
+# CLINIC_NAME=ЦСМ № 1 г. Бишкек
+# CLINIC_ADDRESS=г. Бишкек, ул. ..., 1
+# CLINIC_PHONE=+996 312 ...
+
 # Распознавание речи (решение 4.1: Deepgram). Реальные пациенты — только после письменного разрешения юриста.
 # ASR_ENGINE=deepgram
 # DEEPGRAM_API_KEY=

@@ -53,6 +53,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1 -Zip D:\MedSync-install\med
 - **Администратор.** Передайте одноразовый пароль и секрет лично (не мессенджером). При первом входе система заставит сменить пароль и заново подключить второй фактор (приложение-аутентификатор на телефоне: Google Authenticator, Microsoft Authenticator и т. п.).
 - **Ключи сервисов** (когда будет разрешение): в `medsync.env` раскомментируйте строки `ASR_ENGINE=deepgram`, `DEEPGRAM_API_KEY=…`, `DEEPGRAM_ACK_CLOUD=1`, `ANTHROPIC_API_KEY=…`; для реальных пациентов — `DEEPGRAM_ALLOW_PRODUCTION=1` **только с письменным разрешением юриста**. Затем перезапуск (раздел 6.1).
 - **Тревоги:** `ALERT_WEBHOOK_URL` или `ALERT_TELEGRAM_*` (см. `docs/DEPLOY.md`).
+- **Шапка печатных документов:** `CLINIC_NAME`, `CLINIC_ADDRESS`, `CLINIC_PHONE` (иначе на бумаге будет «Клиника (демо)»).
 
 ## 5. Ноутбуки врачей
 

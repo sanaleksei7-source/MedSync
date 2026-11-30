@@ -455,6 +455,9 @@ check("the auditor sees the edit history of a visit without its text", ae.status
 check("the auditor can list recent edits across visits", (await call("GET", "/api/audit/edits", { cookie: audA })).body.edits.some((x: { visit: string }) => x.visit === vid));
 check("doctors and admins cannot read the edit audit", (await call("GET", `/api/audit/edits/${ev.id}`, { cookie: docA })).status === 403 && (await call("GET", "/api/audit/edits", { cookie: adm })).status === 403);
 
+// --- реквизиты клиники для печатных документов (шаг 4.4) ---
+check("/api/me carries the clinic name for printed documents (default when not configured)", (await call("GET", "/api/me", { cookie: docA })).body?.clinic?.name === "Клиника (демо)");
+
 // --- учётные записи (шаг 3.5) ---
 const loginAs = async (username: string, password: string, secret: string) => {
   const r = await call("POST", "/api/login", { body: { username, password, code: code(secret) } });

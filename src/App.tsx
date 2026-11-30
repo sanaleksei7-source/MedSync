@@ -178,7 +178,7 @@ export default function App() {
   return (
     <div className="min-h-dvh bg-slate-50 text-slate-900">
       {secondsLeft !== null && (
-        <div role="alertdialog" aria-modal="true" aria-labelledby="idle-title" className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4">
+        <div role="alertdialog" aria-modal="true" aria-labelledby="idle-title" className="print:hidden fixed inset-0 z-50 grid place-items-center bg-black/40 p-4">
           <div className="w-full max-w-sm rounded bg-white p-5 shadow-lg">
             <h2 id="idle-title" className="font-semibold">Вы ещё здесь?</h2>
             <p className="mt-1 text-sm text-slate-600">Из-за бездействия MedSync выйдет из системы через {secondsLeft} с. Всё, что уже сохранено на сервере, останется в черновике.</p>
@@ -189,7 +189,7 @@ export default function App() {
           </div>
         </div>
       )}
-      <header className="safe-top sticky top-0 z-20 flex flex-wrap items-center gap-x-6 gap-y-1 border-b bg-white px-4 py-2 md:px-6 md:py-3">
+      <header className="print:hidden safe-top sticky top-0 z-20 flex flex-wrap items-center gap-x-6 gap-y-1 border-b bg-white px-4 py-2 md:px-6 md:py-3">
         <span className="text-lg font-semibold text-teal-700">MedSync</span>
         {me?.role === "doctor" && !me.setup && (
           <nav className="hidden gap-1 md:flex">
@@ -214,8 +214,8 @@ export default function App() {
           </span>
         )}
       </header>
-      {browserWarning && <p role="note" className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900 md:px-6">{browserWarning}</p>}
-      <main className={`mx-auto max-w-7xl p-4 md:p-6 ${me?.role === "doctor" && !me.setup ? "pb-24 md:pb-6" : ""}`}>
+      {browserWarning && <p role="note" className="print:hidden border-b border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900 md:px-6">{browserWarning}</p>}
+      <main className={`mx-auto max-w-7xl p-4 md:p-6 print:max-w-none print:p-0 ${me?.role === "doctor" && !me.setup ? "pb-24 md:pb-6" : ""}`}>
         {!me && <Login onLogin={setMe} notice={loginNotice} />}
         {me?.setup && <Account me={me} forced onChanged={refreshMe} onRelogin={() => { forgetSession(); setMe(null); }} />}
         {me && !me.setup && showAccount && <Account me={me} forced={false} onChanged={refreshMe} onRelogin={() => { forgetSession(); setMe(null); setShowAccount(false); }} />}
@@ -225,18 +225,18 @@ export default function App() {
           <>
             {tab === "home" && <Home onStart={() => setTab("appointment")} />}
             {tab === "patients" && <Patients />}
-            {tab === "appointment" && <Appointment resumeId={resume} onResumed={() => setResume(null)} />}
+            {tab === "appointment" && <Appointment resumeId={resume} onResumed={() => setResume(null)} clinic={me.clinic ?? { name: "Клиника (демо)" }} />}
             {tab === "history" && <History onOpen={(id) => { setResume(id); setTab("appointment"); }} />}
           </>
         )}
       </main>
-      <footer className={`mx-auto max-w-7xl px-4 text-xs text-slate-500 md:px-6 md:pb-8 ${me?.role === "doctor" && !me.setup ? "pb-28" : "pb-8"}`}>
+      <footer className={`print:hidden mx-auto max-w-7xl px-4 text-xs text-slate-500 md:px-6 md:pb-8 ${me?.role === "doctor" && !me.setup ? "pb-28" : "pb-8"}`}>
         Демо-версия. Все пациенты и данные вымышленные. Разговор — заранее написанный сценарий, а не запись и не
         реальное распознавание речи. ЭЦП и отправка в медкарту — имитация без юридической силы. Не является
         медицинским изделием.
       </footer>
       {me?.role === "doctor" && !me.setup && (
-        <nav className="safe-bottom fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 border-t bg-white md:hidden" aria-label="Разделы">
+        <nav className="print:hidden safe-bottom fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 border-t bg-white md:hidden" aria-label="Разделы">
           {tabs.map((t) => (
             <button
               key={t.id}
