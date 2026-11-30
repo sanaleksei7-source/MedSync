@@ -5,7 +5,7 @@ import { decrypt, encrypt, type Keyring } from "./crypto";
 import type { Db } from "./db";
 import { VersionConflictError, type Visit, type VisitStore } from "../visits";
 
-type Payload = Pick<Visit, "lines" | "sections" | "decisions" | "ackAllergy" | "changeLog" | "lineLog" | "signed">;
+type Payload = Pick<Visit, "lines" | "sections" | "decisions" | "ackAllergy" | "changeLog" | "lineLog" | "prescriptions" | "signed">;
 
 export interface VisitRow {
   id: string;
@@ -43,6 +43,7 @@ export function rowToVisit(ring: Keyring, r: VisitRow): Visit {
     updatedAt: iso(r.updated_at),
     ...p,
     lineLog: p.lineLog ?? [], // приёмы, сохранённые до шага 3.6, истории правок не имеют
+    prescriptions: p.prescriptions ?? [], // до шага 2.5 назначений по формуляру не было
   };
 }
 
@@ -55,7 +56,7 @@ export class PgVisitStore implements VisitStore {
   }
 
   async save(v: Visit): Promise<void> {
-    const payload: Payload = { lines: v.lines, sections: v.sections, decisions: v.decisions, ackAllergy: v.ackAllergy, changeLog: v.changeLog, lineLog: v.lineLog, signed: v.signed };
+    const payload: Payload = { lines: v.lines, sections: v.sections, decisions: v.decisions, ackAllergy: v.ackAllergy, changeLog: v.changeLog, lineLog: v.lineLog, prescriptions: v.prescriptions, signed: v.signed };
     const { keyId, blob } = encrypt(this.ring, JSON.stringify(payload), visitAad(v.id, v.ownerId, v.patientId));
     try {
       if (v.version === 0) {

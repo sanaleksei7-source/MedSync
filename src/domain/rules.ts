@@ -1,6 +1,7 @@
 // Правила, без которых документ нельзя подписывать. Вынесены из интерфейса в чистые функции,
 // чтобы те же проверки позже выполнялись на сервере (Фаза 1) и покрывались тестами.
 import type { AllergyConflict } from "../data/allergy";
+import type { RxConflict } from "./prescriptions";
 import type { Section } from "../data/script";
 
 export type Action = "kept" | "removed" | "edited";
@@ -38,6 +39,8 @@ export function blockingConflicts(
 export interface SignBlockers {
   unchecked: string[];
   allergy: AllergyConflict[];
+  /** Назначения из формуляра, попавшие под аллергию и не подтверждённые врачом (шаг 2.5). */
+  allergyRx: RxConflict[];
 }
 
 export function signBlockers(
@@ -46,10 +49,12 @@ export function signBlockers(
   conflicts: AllergyConflict[],
   acknowledged: number[],
   isVisible: (ids: number[]) => boolean,
+  rxBlocking: RxConflict[] = [],
 ): SignBlockers {
   return {
     unchecked: uncheckedKeys(sections, decisions, isVisible),
     allergy: blockingConflicts(sections, decisions, conflicts, acknowledged),
+    allergyRx: rxBlocking,
   };
 }
 
@@ -70,4 +75,4 @@ export function finalizeSections(
     .filter((s) => s.lines.length > 0);
 }
 
-export const canSign =(b: SignBlockers) => b.unchecked.length === 0 && b.allergy.length === 0;
+export const canSign = (b: SignBlockers) => b.unchecked.length === 0 && b.allergy.length === 0 && b.allergyRx.length === 0;

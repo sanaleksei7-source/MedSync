@@ -1,3 +1,4 @@
+import type { Prescription } from "./prescriptions";
 // Приём (visit): запись, которую держит СЕРВЕР. Браузер и приложение только показывают её и присылают действия врача.
 // Подписывается то, что хранит сервер, а не то, что прислал клиент.
 import type { DocType, Line, Section } from "../data/script";
@@ -46,5 +47,7 @@ export interface VisitView {
   changeLog: ChangeEntry[];
   /** История правок расшифровки (видит только врач-владелец; аудитор видит то же без текста в журнале аудита). */
   lineLog: LineChange[];
+  /** Назначения, выбранные из формуляра (шаг 2.5). */
+  prescriptions: Prescription[];
   signed?: SignedInfo;
 }

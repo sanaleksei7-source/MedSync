@@ -7,6 +7,8 @@ import { api, ApiError } from "../api";
 import { blockingConflicts, finalizeSections, keyOf, uncheckedKeys, type Action, type Decision } from "../domain/rules";
 import type { VisitView } from "../domain/visit";
 import SignedDocument, { pdfTitle, type Clinic } from "./SignedDocument";
+import PrescriptionPanel from "./PrescriptionPanel";
+import { RX_SECTION, rxBlocking, rxLine, type RxOp } from "../domain/prescriptions";
 import type { PatientView } from "../domain/patient";
 import { isTypingTarget, stepIndex, visitShortcut } from "../ui/shortcuts";
 import { Kbd, ShortcutHelp } from "../ui/KeyHelp";
@@ -135,10 +137,12 @@ function Session({ initial, resumed, clinic, onBack }: { initial: VisitView; res
         .filter(({ st, k }) => st.sourceIds.includes(lineId) && decisions[k]?.action !== "removed"),
     );
   const blocking = blockingConflicts(doc, decisions, conflicts, ackAllergy);
+  const prescriptions = visit.prescriptions ?? [];
+  const rxOpen = rxBlocking(patient.allergies, prescriptions);
   const pct = total ? Math.round((filled / total) * 100) : 0;
 
   // Решения врача сохраняются на сервере; экран всегда показывает то, что вернул сервер.
-  const send = async (path: "decisions" | "sign", body: unknown) => {
+  const send = async (path: "decisions" | "sign" | "prescriptions", body: unknown) => {
     setBusy(true);
     setSignError("");
     try {
@@ -167,16 +171,25 @@ function Session({ initial, resumed, clinic, onBack }: { initial: VisitView; res
     if (items.length && (await send("decisions", { changes: items.map(({ k }) => ({ key: k, action: "removed" as Action })) }))) setAllergyWarn(false);
   };
 
+  const rxOps = async (ops: RxOp[]) => {
+    const v = await send("prescriptions", { ops });
+    if (v) setAllergyWarn(false);
+    return v !== null;
+  };
+
   const focusLine = (ids: number[]) => {
     setHot(ids);
     if (ids.length) lineRefs.current[ids[0]]?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   };
 
   const finalSections = finalizeSections(doc, decisions, isVisible);
+  // Подписанный текст: факты документа и, если есть, назначения из формуляра (так же считает хэш сервер).
+  const signedSections = prescriptions.length ? [...finalSections, { title: RX_SECTION, lines: prescriptions.map(rxLine) }] : finalSections;
 
   const sign = async () => {
-    if (blocking.length) {
+    if (blocking.length || rxOpen.length) {
       setAllergyWarn(true);
+      document.querySelector<HTMLElement>('[data-attn="conflict"], [data-attn="rx"]')?.focus();
       return;
     }
     if (unchecked.length) {
@@ -226,6 +239,12 @@ function Session({ initial, resumed, clinic, onBack }: { initial: VisitView; res
     }
     const el = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-attn]");
     if (!el || busy) return;
+    if (el.dataset.attn === "rx") {
+      const id = el.dataset.rx ?? "";
+      if (action === "keep") void rxOps([{ op: "ack", id }]).then(thenNext);
+      if (action === "remove") void rxOps([{ op: "remove", id }]).then(thenNext);
+      return;
+    }
     if (el.dataset.attn === "conflict") {
       const line = Number(el.dataset.line);
       if (action === "keep") void ackConflict(line).then(thenNext);
@@ -244,7 +263,7 @@ function Session({ initial, resumed, clinic, onBack }: { initial: VisitView; res
   }, []);
 
   const helpItems: [React.ReactNode, string][] = [
-    [<><Kbd>N</Kbd></>, "следующий пункт для проверки (конфликт с аллергией или жёлтый факт); когда их нет — к кнопке подписи"],
+    [<><Kbd>N</Kbd></>, "следующий пункт для проверки (конфликт с аллергией, назначение при аллергии или жёлтый факт); когда их нет — к кнопке подписи"],
     [<><Kbd>Shift</Kbd> + <Kbd>N</Kbd></>, "предыдущий пункт"],
     [<Kbd>1</Kbd>, "оставить (у аллергии — «назначение проверено, оставить»)"],
     [<Kbd>2</Kbd>, "убрать (у аллергии — «убрать назначение»)"],
@@ -297,7 +316,7 @@ function Session({ initial, resumed, clinic, onBack }: { initial: VisitView; res
   if (visit.status === "signed")
     return (
       <div className="space-y-4">
-        <SignedDocument visit={visit} lines={finalSections} clinic={clinic} />
+        <SignedDocument visit={visit} lines={signedSections} clinic={clinic} />
         {!sent ? (
           <div className="flex flex-col gap-2 sm:flex-row print:hidden">
             <button autoFocus onClick={() => setSent(true)} className="rounded bg-teal-600 px-4 py-3 text-sm text-white sm:py-2">Отправить в медкарту</button>
@@ -455,6 +474,9 @@ function Session({ initial, resumed, clinic, onBack }: { initial: VisitView; res
               </div>
             );
           })}
+          {done && (
+            <PrescriptionPanel prescriptions={prescriptions} allergies={patient.allergies} lines={transcript.slice(0, shown)} busy={busy} onOps={rxOps} />
+          )}
           <div className="max-md:contents md:sticky md:bottom-0 md:z-10 md:-mx-4 md:-mb-4 md:rounded-b md:border-t md:bg-white md:px-4 md:py-3">
           {signError && <p className="mb-1 text-sm text-red-600">{signError}</p>}
           {allergyWarn && <p className="mb-1 text-sm text-red-600">Сначала решите вопрос с аллергией</p>}

@@ -12,7 +12,7 @@ import type { Signer } from "./signer";
 import { MAX_SECONDS, MIN_SECONDS, SAMPLE_RATE, SILENCE_RMS, isHallucination, isNonSpeechAnnotation, rms, type AsrEngine } from "./asr/engine";
 import { patients } from "./patients";
 import { docs, type Line, type Section } from "../src/data/script";
-import { MAX_OPEN_PER_USER, MemoryVisitStore, applyChanges, VersionConflictError, blockersFor, clampSections, createVisit, documentHash, isDocType, parseLines, toView, toSummary, appendAsrLine, applyLineOps, replaceLines, type VisitStore } from "./visits";
+import { MAX_OPEN_PER_USER, MemoryVisitStore, applyChanges, VersionConflictError, blockersFor, clampSections, createVisit, documentHash, isDocType, parseLines, toView, toSummary, appendAsrLine, applyLineOps, applyRxOps, replaceLines, type VisitStore } from "./visits";
 import type { LineChange } from "../src/domain/visit";
 
 export type { UserRecord };
@@ -508,7 +508,7 @@ export function createHandler(deps: Deps) {
 
     // ---- приёмы: расшифровка, черновик и решения врача хранит сервер ----
     const HISTORY_LIMIT = 100;
-    const visitUrl = /^\/api\/visits(?:\/([0-9a-f]{32}))?(?:\/(transcript|extract|decisions|sign|lines|asr))?$/.exec(url);
+    const visitUrl = /^\/api\/visits(?:\/([0-9a-f]{32}))?(?:\/(transcript|extract|decisions|sign|lines|asr|prescriptions))?$/.exec(url);
     if (visitUrl) {
       const [, visitId, action] = visitUrl;
 
@@ -633,6 +633,16 @@ export function createHandler(deps: Deps) {
             return send(res, 200, toView(v, patient));
           }
 
+          if (action === "prescriptions") {
+            // Препарат и дозировка проверяются по формуляру сервера; в журнал — только число действий, без названий.
+            const err = applyRxOps(v, patient, body.ops, iso);
+            if (err) return send(res, err.startsWith("Нет такого") ? 404 : 400, { error: err });
+            await visits.save(v);
+            const ops = body.ops as { op: string }[];
+            log({ actor: user.id, action: "visit.prescription", target: v.id, detail: { add: ops.filter((o) => o.op === "add").length, remove: ops.filter((o) => o.op === "remove").length, allergyAck: ops.filter((o) => o.op === "ack").length } });
+            return send(res, 200, toView(v, patient));
+          }
+
           if (action === "sign") {
             if (!canAccessPatient(actor, "document.sign", v.patientId)) {
               log({ actor: user.id, action: "document.sign.denied", target: v.patientId });
@@ -641,8 +651,8 @@ export function createHandler(deps: Deps) {
             if (!v.sections) return send(res, 409, { error: "Черновик ещё не составлен" });
             // Правила проверяются по данным сервера, не по данным клиента.
             const blockers = blockersFor(v, patient);
-            if (blockers.unchecked.length || blockers.allergy.length) {
-              log({ actor: user.id, action: "document.sign.blocked", target: v.patientId, detail: { unchecked: blockers.unchecked.length, allergy: blockers.allergy.length } });
+            if (blockers.unchecked.length || blockers.allergy.length || blockers.allergyRx.length) {
+              log({ actor: user.id, action: "document.sign.blocked", target: v.patientId, detail: { unchecked: blockers.unchecked.length, allergy: blockers.allergy.length, allergyRx: blockers.allergyRx.length } });
               return send(res, 409, { error: "Документ нельзя подписать: есть непроверенные факты или конфликт с аллергией", blockers });
             }
             // Хэш считается из данных приёма, которые держит сервер.

@@ -7,6 +7,7 @@ import { docs, transcript as demoTranscript, type DocType, type Line, type Secti
 import type { Patient, VisitSummary } from "../src/domain/patient";
 import { finalizeSections, keyOf, signBlockers, type Action, type Decisions } from "../src/domain/rules";
 import type { ChangeEntry, LineChange, LineOp, SignedInfo, VisitView } from "../src/domain/visit";
+import { MAX_INSTRUCTIONS, MAX_RX, RX_SECTION, entryByName, rxBlocking, rxConflicts, rxLine, strengthsOf, type Prescription } from "../src/domain/prescriptions";
 
 export const MAX_LINES = 400;
 export const MAX_TEXT = 2000;
@@ -29,6 +30,8 @@ export interface Visit {
   changeLog: ChangeEntry[];
   /** Кто, когда и как менял реплики расшифровки. Хранится вместе с приёмом (зашифровано) и после подписи не меняется. */
   lineLog: LineChange[];
+  /** Назначения, выбранные врачом из формуляра щелчком (шаг 2.5). */
+  prescriptions: Prescription[];
   createdAt: string;
   updatedAt: string;
   signed?: SignedInfo;
@@ -93,6 +96,7 @@ export function createVisit(ownerId: string, patientId: string, docType: DocType
     ackAllergy: [],
     changeLog: [],
     lineLog: [],
+    prescriptions: [],
     createdAt: now,
     updatedAt: now,
     version: 0,
@@ -168,12 +172,14 @@ export function applyChanges(v: Visit, patient: Patient, changes: unknown, ack: 
 
 /** Что мешает подписать сейчас. Считается по данным сервера. */
 export function blockersFor(v: Visit, patient: Patient) {
-  return signBlockers(v.sections ?? [], v.decisions, findConflicts(patient.allergies, v.lines), v.ackAllergy, () => true);
+  return signBlockers(v.sections ?? [], v.decisions, findConflicts(patient.allergies, v.lines), v.ackAllergy, () => true, rxBlocking(patient.allergies, v.prescriptions));
 }
 
 /** Хэш итогового текста документа: из данных приёма, которые держит сервер. Им же сверяется резервная копия. */
 export function documentHash(v: Visit, patient: Patient): string {
   const final = finalizeSections(v.sections ?? [], v.decisions);
+  // Раздел назначений добавляется только если они есть: хэш прежних документов не меняется.
+  if (v.prescriptions.length) final.push({ title: RX_SECTION, lines: v.prescriptions.map(rxLine) });
   const canonical = [docs[v.docType].title, patient.pin, ...final.flatMap((s) => [s.title, ...s.lines])].join("\n");
   return createHash("sha256").update(canonical).digest("hex");
 }
@@ -182,7 +188,7 @@ export function toView(v: Visit, patient: Patient): VisitView {
   return {
     id: v.id, patientId: v.patientId,
     patient: { id: patient.id, name: patient.name, birthDate: patient.birthDate, pin: patient.pin, allergies: patient.allergies }, docType: v.docType, source: v.source, status: v.status,
-    lines: v.lines, sections: v.sections, decisions: v.decisions, ackAllergy: v.ackAllergy, changeLog: v.changeLog, lineLog: v.lineLog,
+    lines: v.lines, sections: v.sections, decisions: v.decisions, ackAllergy: v.ackAllergy, changeLog: v.changeLog, lineLog: v.lineLog, prescriptions: v.prescriptions,
     ...(v.signed ? { signed: v.signed } : {}),
   };
 }
@@ -288,3 +294,55 @@ export function applyLineOps(v: Visit, ops: unknown, actor: string, time: string
   return changes;
 }
 
+
+// ---- назначения по формуляру (шаг 2.5) ----
+
+/**
+ * Действия врача с назначениями: add (препарат и дозировка — только из формуляра), remove, ack (подтвердить назначение
+ * при аллергии). Всё или ничего: при ошибке приём не меняется. Возвращает текст ошибки или null.
+ */
+export function applyRxOps(v: Visit, patient: Patient, ops: unknown, now: string): string | null {
+  if (!Array.isArray(ops) || ops.length === 0 || ops.length > MAX_CHANGES) return "Неверные данные запроса";
+  if (v.changeLog.length + ops.length > MAX_LOG) return "Слишком много изменений";
+  let rx = v.prescriptions.map((p) => ({ ...p }));
+  const log: ChangeEntry[] = [];
+  const lineIds = new Set(v.lines.map((l) => l.id));
+  for (const raw of ops) {
+    if (!raw || typeof raw !== "object") return "Неверные данные запроса";
+    const o = raw as Record<string, unknown>;
+    if (o.op === "add") {
+      if (typeof o.drug !== "string" || typeof o.strength !== "string") return "Неверные данные запроса";
+      const entry = entryByName(o.drug);
+      if (!entry) return "Такого препарата нет в формуляре";
+      if (!strengthsOf(entry.name).includes(o.strength)) return "Такой дозировки нет в формуляре";
+      const instructions = o.instructions === undefined ? "" : o.instructions;
+      if (typeof instructions !== "string" || instructions.length > MAX_INSTRUCTIONS) return "Неверные данные запроса";
+      if (o.fromLine !== undefined && (typeof o.fromLine !== "number" || !lineIds.has(o.fromLine))) return "Нет такой реплики";
+      if (rx.length >= MAX_RX) return "Слишком много назначений";
+      const p: Prescription = {
+        id: randomBytes(4).toString("hex"), drug: entry.name, strength: o.strength, instructions: instructions.trim(),
+        ...(typeof o.fromLine === "number" ? { fromLine: o.fromLine } : {}), addedAt: now,
+      };
+      rx.push(p);
+      log.push({ time: now, action: "kept", before: `Назначение: ${rxLine(p)}` });
+      continue;
+    }
+    const p = rx.find((x) => x.id === o.id);
+    if (typeof o.id !== "string" || !p) return "Нет такого назначения";
+    if (o.op === "remove") {
+      rx = rx.filter((x) => x !== p);
+      log.push({ time: now, action: "removed", before: `Назначение: ${rxLine(p)}` });
+    } else if (o.op === "ack") {
+      const conflict = rxConflicts(patient.allergies, [p])[0];
+      if (!conflict) return "Такого конфликта с аллергией нет";
+      if (!p.allergyAck) {
+        p.allergyAck = true;
+        log.push({ time: now, action: "kept", before: `Назначение «${p.drug}» при аллергии на ${conflict.allergen} — подтверждено врачом` });
+      }
+    } else return "Неверные данные запроса";
+  }
+  v.prescriptions = rx;
+  v.changeLog = [...v.changeLog, ...log];
+  v.updatedAt = now;
+  return null;
+}
