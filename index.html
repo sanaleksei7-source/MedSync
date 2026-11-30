@@ -12,9 +12,12 @@
     <meta name="apple-mobile-web-app-title" content="MedSync" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>MedSync</title>
+    <!-- Проверка браузера до запуска приложения (public/browser-check.js): в старом браузере вместо пустой страницы покажет, что делать. -->
+    <script src="/browser-check.js"></script>
   </head>
   <body>
     <div id="root"></div>
+    <noscript>Для работы MedSync нужен включённый JavaScript. Включите его в настройках браузера или откройте MedSync в Google Chrome или Microsoft Edge.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

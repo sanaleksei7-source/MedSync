@@ -65,7 +65,7 @@
 		# Страница приложения — no-store: после выхода «Назад» и «Вперёд» не должны показывать старый экран с данными.
 		@shell path / /index.html
 		header @shell Cache-Control "no-store"
-		@fresh path /sw.js /manifest.webmanifest /offline.html /offline.css
+		@fresh path /sw.js /browser-check.js /manifest.webmanifest /offline.html /offline.css
 		header @fresh Cache-Control "no-cache"
 		try_files {path} /index.html
 		file_server

@@ -4,7 +4,14 @@ import "./index.css";
 import App from "./App";
 import { NATIVE } from "./api";
 
-createRoot(document.getElementById("root")!).render(
+// public/browser-check.js уже показал сообщение «браузер не подходит» — приложение не запускаем поверх него.
+declare global {
+  interface Window {
+    __medsyncUnsupported?: boolean;
+  }
+}
+
+if (!window.__medsyncUnsupported) createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App />
   </StrictMode>,

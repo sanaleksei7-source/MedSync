@@ -9,6 +9,7 @@ import AdminUsers from "./pages/AdminUsers";
 import { api, ApiError, forgetSession, setSessionLostHandler, type Me } from "./api";
 import { CHANNEL, useSessionGuard, type SignOutReason } from "./session/useSessionGuard";
 import { clearCopiedText } from "./session/clipboard";
+import { browserNotice, classifyBrowser } from "./browser/support";
 
 // Почему человек видит страницу входа: после выхода страница перезагружается и объясняет причину (без записи в хранилище браузера).
 const outNotice: Record<string, string> = {
@@ -21,6 +22,9 @@ const loginNotice = (() => {
   if (q !== null) history.replaceState(null, "", location.pathname);
   return q && outNotice[q] ? outNotice[q] : "";
 })();
+
+// Предупреждение о браузере, который запускается, но не проверялся (Firefox, Safari, Яндекс Браузер и т. п.) или устарел.
+const browserWarning = browserNotice(classifyBrowser(navigator.userAgent));
 
 const tabs = [
   { id: "home", label: "Главная" },
@@ -210,6 +214,7 @@ export default function App() {
           </span>
         )}
       </header>
+      {browserWarning && <p role="note" className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900 md:px-6">{browserWarning}</p>}
       <main className={`mx-auto max-w-7xl p-4 md:p-6 ${me?.role === "doctor" && !me.setup ? "pb-24 md:pb-6" : ""}`}>
         {!me && <Login onLogin={setMe} notice={loginNotice} />}
         {me?.setup && <Account me={me} forced onChanged={refreshMe} onRelogin={() => { forgetSession(); setMe(null); }} />}
