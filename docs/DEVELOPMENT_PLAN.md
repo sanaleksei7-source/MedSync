@@ -30,7 +30,7 @@ Legend: ✅ done · 🟡 partly done · ⬜ not started · 🚫 waiting on the o
 | 1 — Laptop web app | 🟡 In progress | 2 / 6 | 1.2 and 1.4 done; 1.3 built, needs a real-microphone test; 1.1 built and checked at 1366×768 and 1920×1080 for the main screens (other screens still to check); 1.3 has a built capture path (works in Chrome, not tested with a real laptop microphone); the rest not started |
 | 2 — Speech quality | 🟡 In progress | 1 / 9 | 2.1 done: bigger model is clearly better (18 % word errors, 4/10 drugs) but too slow on CPU (about 7× real time), so the GPU test (2.3) is now the key question. `docs/ASR_DESIGN.md` sections 9 and 9.1 |
 | 3 — Real server foundation | 🟡 In progress | 3 / 7 | 3.1, 3.3 and 3.6 done; 3.4 built, waits on external write-once storage; 3.5 built, waits on review; 3.7 prepared, waits on the host; 3.2 built and tested on PGlite, waits on hosting choice (legal answer) to finish on a real PostgreSQL server |
-| 4 — Clinic deployment on laptops | ⬜ Not started | 0 / 6 | Proposed 2026-11-28; needs the answer to 0.4 |
+| 4 — Clinic deployment on laptops | 🟡 In progress | 1 / 6 | 4.1 decided 2026-11-30: option D (ordinary server + Deepgram speech, no GPU); server location still to pick; rest needs the answer to 0.4 |
 | 5 — Legal-gated integrations | 🚫 Waiting | 0 / 5 | Needs lawyer, Минздрав and vendor answers |
 | 6 — Verification | ⬜ Not started | 0 / 8 | Mostly outside parties |
 | 7 — Pilot | ⬜ Not started | 0 / 5 | Only after every release gate |
@@ -92,7 +92,7 @@ Decides whether "record the whole conversation" is viable. The `small` model got
 |---|---|---|---|---|
 | 2.1 | Download and test `large-v3-turbo` (and optionally `medium`) on this CPU with the 11 recordings (owner's OK needed for each download) | Claude, owner approves | Comparison table in `docs/ASR_DESIGN.md` | ✅ `large-v3-turbo` tested on 2026-11-27 (table in `docs/ASR_DESIGN.md` section 9.1): word error rate 27 % → 18 %, drug names 1/10 → 4/10, numbers 91 % → 95.5 %, but about 7× slower than real time on this CPU. `medium` was not downloaded or tested |
 | 2.2 | Record the script again on **laptop microphones** (built-in and headset) in clinic-like rooms, with several speakers, plus silence and noise files; target 30–60 minutes | Owner and colleagues | Recordings collected, kept outside the repository | ⬜ |
-| 2.3 | GPU speed test on an NVIDIA machine (own PC, rented GPU for a few hours, or clinic server) | Owner provides the machine, Claude runs | Speed and accuracy numbers recorded | ⬜ |
+| 2.3 | GPU speed test on an NVIDIA machine (own PC, rented GPU for a few hours, or clinic server) | Owner provides the machine, Claude runs | Speed and accuracy numbers recorded | ⏸ optional since 2026-11-30 (deployment option D uses Deepgram; GPU only as a fallback if the lawyer forbids cloud speech) |
 | 2.4 | Replace the demo drug list with the clinic formulary; improve suggestions (phonetic matching, forms and doses) | Claude | Suggestion coverage re-measured on the recordings | ⬜ |
 | 2.5 | Formulary drug picker next to the transcript: drugs and doses are confirmed by clicking, not trusted from speech | Claude | Allergy check uses picked drugs; tested | ⬜ |
 | 2.6 | Decide speaker handling: manual buttons, two microphones, or server-side separation (test one) | Claude proposes, owner decides | Decision recorded | ⬜ |
@@ -120,7 +120,7 @@ New in this plan. Needs the answer to 0.4 (which laptops, where the server and s
 
 | # | Step | Who | Done when | Status |
 |---|---|---|---|---|
-| 4.1 | Decide where the speech service and the server run: each laptop, one clinic computer, or an in-country server; record the decision and the machine requirements (CPU or GPU, memory, speed per minute of audio) | Claude proposes, owner decides | Decision in `docs/DEPLOY.md` | ⬜ |
+| 4.1 | Decide where the speech service and the server run: each laptop, one clinic computer, or an in-country server; record the decision and the machine requirements (CPU or GPU, memory, speed per minute of audio) | Claude proposes, owner decides | Decision in `docs/DEPLOY.md` | ✅ 2026-11-30: owner chose **D** — server and database on one ordinary computer (clinic or in-country hosting, still to pick), speech by Deepgram cloud; no GPU needed; real patients only after the lawyer's written approval for sending audio abroad (`docs/DEPLOY.md` section 8) |
 | 4.2 | Install guide and scripts for Windows: server, database, speech service, start on boot, update and rollback | Claude drafts, clinic IT or owner tests | A clean Windows machine runs MedSync following only the guide | ⬜ |
 | 4.3 | Clinic workstation rules: supported browsers, Windows user accounts per person, screen lock, no browser extensions on the work profile, no password saving for MedSync | Claude drafts, Ext (clinic IT) applies | Written rules; checked on one laptop | ⬜ |
 | 4.4 | Print and PDF of signed documents: A4 layout, doctor, clinic and signature details, readable in Russian | Claude | Printed sample accepted by a doctor | ⬜ |
