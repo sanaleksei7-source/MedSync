@@ -55,10 +55,23 @@ writeFileSync(join(root, "backups", "db-before-x"), "");
 const srv2 = http.createServer((req, res) => { res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ status: "ok", checks: { db: "ok", audit: "ok", speech: "ok" } })); });
 await new Promise<void>((r) => srv2.listen(port, "127.0.0.1", r));
 const r7 = await run();
-check("a pre-update snapshot does not count as a scheduled backup", !/ИСПРАВЛЕНО: backup/.test(r7.out));
+check("a pre-update snapshot does not count as a scheduled backup", !/ИСПРАВЛЕНО: резервные копии по расписанию снова свежие/.test(r7.out));
 writeFileSync(join(root, "backups", "medsync-backup-20261130-120000Z.json"), "{}"); // имя с UTC-меткой Z (и старые имена без Z тоже считаются)
 const r8 = await run();
-check("a fresh scheduled backup clears the backup problem", /ИСПРАВЛЕНО: backup/.test(r8.out));
+check("a fresh scheduled backup clears the backup problem", /ИСПРАВЛЕНО: резервные копии по расписанию снова свежие/.test(r8.out));
+// второе устройство: недоступно → проблема; есть свежая копия → исправлено
+const offsite = join(root, "offsite");
+const runOff = () => new Promise<{ code: number; out: string }>((resolve) => {
+  execFile(process.execPath, ["node_modules/tsx/dist/cli.mjs", "scripts/monitor.ts", "--root", root, "--url", `http://127.0.0.1:${port}`], {
+    env: { ...process.env, BACKUP_DIR: join(root, "backups"), OFFSITE_DIR: offsite, ALERT_WEBHOOK_URL: "", MONITOR_SEND_WAIT_MS: "0", TLS_CERT_FILE: join(root, "none.crt"), PUBLIC_ORIGIN: "" },
+  }, (err, stdout) => resolve({ code: err ? ((err as { code?: number }).code ?? 1) : 0, out: stdout }));
+});
+const o1 = await runOff();
+check("an unreachable second device is reported", /ПРОБЛЕМА: Второе устройство для копий недоступно/.test(o1.out));
+mkdirSync(offsite);
+writeFileSync(join(offsite, "medsync-backup-20261130-120000Z.json"), "{}");
+const o2 = await runOff();
+check("a fresh copy on the second device clears it", /ИСПРАВЛЕНО: копии на втором устройстве снова свежие/.test(o2.out));
 await new Promise<void>((r) => srv2.close(() => r()));
 rmSync(root, { recursive: true, force: true });
 

@@ -72,6 +72,19 @@ else {
   if (hours * 60 > Math.max(3 * every, 180)) problems.push({ key: "backup", text: newest ? `Свежей резервной копии нет уже ${Math.floor(hours)} ч` : "Резервных копий по расписанию ещё нет" });
 }
 
+// Вторая копия на другом устройстве (OFFSITE_DIR, задание «MedSync offsite copy» раз в сутки).
+const offsite = process.env.OFFSITE_DIR?.trim();
+if (offsite) {
+  let copies: string[] | null = null;
+  try { copies = readdirSync(offsite).filter((f) => /^medsync-backup-\d{8}-\d{6}Z?\.json$/.test(f)); } catch { /* устройство не подключено или сеть недоступна */ }
+  if (copies === null) problems.push({ key: "offsite", text: `Второе устройство для копий недоступно: ${offsite}` });
+  else {
+    const newest = copies.map((f) => statSync(join(offsite, f)).mtimeMs).sort((a, b) => b - a)[0];
+    const hours = newest ? (Date.now() - newest) / 3_600_000 : Infinity;
+    if (hours > 36) problems.push({ key: "offsite", text: newest ? `На втором устройстве нет свежей копии уже ${Math.floor(hours)} ч` : "На втором устройстве ещё нет ни одной копии" });
+  }
+}
+
 // Сравнение с прошлым запуском: сообщаем только о новом, об исчезнувшем и раз в сутки о затянувшемся.
 type State = Record<string, { since: number; told: number }>;
 let prev: State = {};
@@ -85,7 +98,15 @@ for (const p of problems) {
   else if (now - was.told > REMIND_MS) { messages.push(`ВСЁ ЕЩЁ: ${p.text} (с ${new Date(was.since).toLocaleString("ru-RU")})`); next[p.key] = { since: was.since, told: now }; }
   else next[p.key] = was;
 }
-for (const key of Object.keys(prev)) if (!next[key]) messages.push(`ИСПРАВЛЕНО: ${key === "server" ? "сервер MedSync снова отвечает" : key === "speech" ? "распознавание речи снова работает" : key}`);
+const FIXED: Record<string, string> = {
+  server: "сервер MedSync снова отвечает",
+  speech: "распознавание речи снова работает",
+  disk: "места на диске снова достаточно",
+  cert: "сертификат сервера обновлён",
+  backup: "резервные копии по расписанию снова свежие",
+  offsite: "копии на втором устройстве снова свежие",
+};
+for (const key of Object.keys(prev)) if (!next[key]) messages.push(`ИСПРАВЛЕНО: ${FIXED[key] ?? key}`);
 try { writeFileSync(stateFile, JSON.stringify(next)); } catch (e) { console.error("Не удалось записать состояние:", e instanceof Error ? e.message : e); }
 
 const stamp = new Date().toISOString();
