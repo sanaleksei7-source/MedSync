@@ -245,3 +245,24 @@ The owner asked to use Deepgram for speech recognition and speech synthesis. Thi
 - «4 раз» came out as «четырех раз»: correct meaning, counted as a lost number by the script (so numbers are slightly better than 90.9 % in practice).
 
 **Reading.** On this small sample Deepgram is about three times more accurate than the best local model and gets most drug names right, and it is fast enough for live use without a GPU. It still makes the kind of error that matters most (a split dose, a wrong drug name), so the doctor's check of every drug and number stays mandatory. Not tested yet: `nova-3-medical`, the EU endpoint, silence and noise files (whether it invents text on silence), other speakers, real clinic noise, and Deepgram's per-word confidence (the yellow-highlight threshold still needs recalibrating on its scale). The legal question is unchanged: audio goes to a US company, so real patients stay out until the lawyer answers.
+
+### 10.2 Medical model: `nova-3-medical` (2026-11-30)
+
+Same 11 recordings, same settings, sent again with the owner's approval; model `nova-3-medical` with `language=multi` (Deepgram's medical model covers Russian only in multilingual mode, per its documentation).
+
+| | Deepgram `nova-3` (`ru`) | Deepgram `nova-3-medical` (`multi`) |
+|---|---|---|
+| Word error rate | **8.4 %** | 9.0 % |
+| Drug names right | **8 of 10** | 7 of 10 |
+| Numbers kept | **90.9 %** | 81.8 % |
+| Lost "не / нет" | 0 | 0 |
+| Speed | 0.1× | 0.06× |
+
+**What the medical model got wrong that `nova-3` got right:**
+- **Temperature «39,2» became «392».** The decimal point was lost: a number that looks valid and is wrong by a factor of ten.
+- **Dose «20 миллиграммов» became «28 миллиграммов».** A plausible wrong dose.
+- Азитромицин → «озитромицин», амлодипин → «омолодипин».
+
+It did fix one thing: Омепразол was right (nova-3 wrote «Альмепрозол»). Both models split «850» into «80 50» / «80-50».
+
+**Decision for now: keep `nova-3` with `ru` as the default.** On this sample the medical model is worse where it matters most (numbers and doses), probably because Russian is only available in its multilingual mode. This is still one speaker and two minutes of audio; worth re-testing if Deepgram adds a Russian-only medical model.
