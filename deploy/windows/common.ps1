@@ -107,14 +107,26 @@ function Start-MedSync([string]$Root, [switch]$NoService) {
   }
 }
 
+# Аккуратная остановка: файл остановки (STOP_FILE в medsync.env). Сервер замечает его за секунду, дожидается
+# идущей резервной копии, закрывает базу и выходит сам. Принудительное завершение — только если за 30 с не вышел:
+# оборванная на записи база может не открыться (так 2026-11-30 испортилась база разработки).
 function Stop-MedSync([string]$Root, [switch]$NoService) {
+  $stopFile = Join-Path $Root "data\stop.request"
+  if (Get-MedSyncNode $Root) {
+    New-Item -ItemType File -Force -Path $stopFile | Out-Null
+    for ($i = 0; $i -lt 60 -and (Get-MedSyncNode $Root); $i++) { Start-Sleep -Milliseconds 500 }
+  }
   if (-not $NoService) {
     $t = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     if ($t) { Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue }
   }
-  # Служба планировщика останавливает cmd, но не всегда его дочерний node — добиваем по командной строке.
-  Get-MedSyncNode $Root | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -Confirm:$false -ErrorAction SilentlyContinue }
-  for ($i = 0; $i -lt 20 -and (Get-MedSyncNode $Root); $i++) { Start-Sleep -Milliseconds 500 }
+  $left = @(Get-MedSyncNode $Root)
+  if ($left.Count) {
+    Write-Host "ВНИМАНИЕ: сервер не остановился сам за 30 с, завершаю принудительно (проверьте базу: db:status)." -ForegroundColor Yellow
+    $left | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -Confirm:$false -ErrorAction SilentlyContinue }
+    for ($i = 0; $i -lt 20 -and (Get-MedSyncNode $Root); $i++) { Start-Sleep -Milliseconds 500 }
+  }
+  if (Test-Path $stopFile) { Remove-Item -Force $stopFile -ErrorAction SilentlyContinue }
   if (Get-MedSyncNode $Root) { Fail "Сервер не остановился" }
 }
 

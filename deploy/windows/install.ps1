@@ -56,6 +56,12 @@ TLS_KEY_FILE=$Root\certs\server.key
 STATIC_DIR=$Root\current\dist
 SIGNING_DEMO_KEY=$signKey
 AUDIT_RETENTION_YEARS=5
+# Резервные копии по расписанию (шифрованные, с проверкой восстановления; docs/DB_OPERATIONS.md, раздел 5):
+BACKUP_DIR=$Root\backups
+BACKUP_EVERY_MINUTES=60
+BACKUP_KEEP=48
+# Аккуратная остановка сервера скриптами (Stop-MedSync в common.ps1): файл-запрос остановки.
+STOP_FILE=$Root\data\stop.request
 
 # Реквизиты клиники для шапки печатных документов:
 # CLINIC_NAME=ЦСМ № 1 г. Бишкек
@@ -131,4 +137,4 @@ Write-Host "Дальше (инструкция, разделы 4–5):"
 Write-Host "  1. Сохраните DATA_KEYS из $Root\config\medsync.env в сейф или менеджер паролей — отдельно от резервных копий."
 Write-Host "  2. Передайте администратору одноразовый пароль и секрет, напечатанные выше (лично, не пересылая)."
 Write-Host "  3. Установите $Root\certs\rootCA.crt на ноутбуки врачей и откройте $origin"
-Write-Host "  4. Ключи Deepgram и Anthropic — в $Root\config\medsync.env, затем перезапуск: Stop-ScheduledTask/Start-ScheduledTask $TaskName"
+Write-Host "  4. Ключи Deepgram и Anthropic — в $Root\config\medsync.env, затем перезапуск: stop.ps1 и start.ps1"

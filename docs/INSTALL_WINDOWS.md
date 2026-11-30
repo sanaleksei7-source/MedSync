@@ -71,18 +71,22 @@ powershell -ExecutionPolicy Bypass -File install.ps1 -Zip D:\MedSync-install\med
 ### 6.1 Запуск, остановка, состояние
 
 ```powershell
-Start-ScheduledTask -TaskName MedSync
-Stop-ScheduledTask -TaskName MedSync
+powershell -ExecutionPolicy Bypass -File C:\MedSync\current\deploy\windows\stop.ps1
+powershell -ExecutionPolicy Bypass -File C:\MedSync\current\deploy\windows\start.ps1
 powershell -ExecutionPolicy Bypass -File C:\MedSync\current\deploy\windows\status.ps1
 ```
 
+**Останавливать только `stop.ps1`** (или перезагрузкой Windows), а не «Завершить» в Планировщике или диспетчере задач: `stop.ps1` просит сервер закрыть базу самому (файл остановки `STOP_FILE`) и завершает процесс принудительно, только если тот не вышел за 30 секунд. Оборванная на записи база может не открыться.
+
 `status.ps1` показывает версию, работает ли сервер, сколько дней осталось сертификату, последнюю резервную копию и последние строки журнала `C:\MedSync\logs\medsync.log`.
 
-После правки `medsync.env` — остановить и запустить задание.
+После правки `medsync.env` — `stop.ps1`, затем `start.ps1`.
 
 ### 6.2 Резервные копии
 
-Перед каждым обновлением делается снимок базы в `C:\MedSync\backups`. Регулярные копии по расписанию и копия вне компьютера — шаг 4.6 (ещё не сделан). До этого — вручную: остановить задание, скопировать `C:\MedSync\data\db` на внешний диск, запустить задание.
+Сервер сам делает зашифрованную копию базы **каждый час** в `C:\MedSync\backups` (`medsync-backup-ГГГГММДД-ЧЧММСС.json`; хранятся последние 48) и сразу проверяет, что из неё восстанавливается (приёмы, пользователи, журнал аудита). Настройки `BACKUP_DIR`, `BACKUP_EVERY_MINUTES`, `BACKUP_KEEP` в `medsync.env`; подробности — `docs/DB_OPERATIONS.md`, раздел 5. Перед каждым обновлением дополнительно делается снимок папки базы (`db-before-…`).
+
+**Копия на другом устройстве пока вручную** (остаток шага 4.6): раз в день копировать новые файлы `medsync-backup-*.json` из `C:\MedSync\backups` на внешний диск или сетевую папку, хранящуюся отдельно от ключа `DATA_KEYS`. Копии зашифрованы; без ключа они бесполезны, ключ без копий — тоже. Наблюдение (`MedSync monitor`) сообщит, если свежей копии нет дольше трёх часов.
 
 ### 6.3 Сертификат сервера (раз в год)
 
@@ -92,7 +96,7 @@ powershell -ExecutionPolicy Bypass -File C:\MedSync\current\deploy\windows\statu
 cd C:\MedSync\current
 node node_modules\tsx\dist\cli.mjs scripts\clinic-certs.ts --ip 192.168.1.10 --dir C:\MedSync\ca
 Copy-Item C:\MedSync\ca\server.crt, C:\MedSync\ca\server.key C:\MedSync\certs -Force
-Stop-ScheduledTask -TaskName MedSync; Start-ScheduledTask -TaskName MedSync
+powershell -ExecutionPolicy Bypass -File C:\MedSync\current\deploy\windows\stop.ps1; powershell -ExecutionPolicy Bypass -File C:\MedSync\current\deploy\windows\start.ps1
 ```
 
 Корневой сертификат на ноутбуках при этом менять не нужно (он действует 5 лет).

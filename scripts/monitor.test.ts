@@ -28,12 +28,12 @@ const port = (srv.address() as AddressInfo).port;
 
 const run = () => new Promise<{ code: number; out: string }>((resolve) => {
   execFile(process.execPath, ["node_modules/tsx/dist/cli.mjs", "scripts/monitor.ts", "--root", root, "--url", `http://127.0.0.1:${port}`], {
-    env: { ...process.env, ALERT_WEBHOOK_URL: `http://127.0.0.1:${port}/hook`, MONITOR_SEND_WAIT_MS: "800", TLS_CERT_FILE: join(root, "none.crt"), PUBLIC_ORIGIN: "" },
+    env: { ...process.env, BACKUP_DIR: join(root, "backups"), ALERT_WEBHOOK_URL: `http://127.0.0.1:${port}/hook`, MONITOR_SEND_WAIT_MS: "800", TLS_CERT_FILE: join(root, "none.crt"), PUBLIC_ORIGIN: "" },
   }, (err, stdout) => resolve({ code: err ? ((err as { code?: number }).code ?? 1) : 0, out: stdout }));
 });
 
 const r1 = await run();
-check("first run reports the missing backup once", r1.code === 0 && /ПРОБЛЕМА: Резервных копий нет/.test(r1.out));
+check("first run reports the missing scheduled backup once", r1.code === 0 && /ПРОБЛЕМА: Резервных копий по расписанию ещё нет/.test(r1.out));
 const r2 = await run();
 check("second run stays quiet about the same problem", !/ПРОБЛЕМА|ИСПРАВЛЕНО/.test(r2.out));
 mode = "down";
@@ -49,6 +49,17 @@ await new Promise<void>((r) => srv.close(() => r()));
 const r6 = await run();
 check("an unreachable server is reported", r6.code === 1 && /ПРОБЛЕМА: Сервер MedSync не отвечает/.test(r6.out));
 check("alerts reached the webhook as plain text with the site-free MedSync prefix", hooks.length >= 4 && hooks.every((h) => h.startsWith("MedSync: тревога «monitor»")));
+// снимок перед обновлением не считается регулярной копией, а свежая копия по расписанию снимает тревогу
+const { writeFileSync } = await import("node:fs");
+writeFileSync(join(root, "backups", "db-before-x"), "");
+const srv2 = http.createServer((req, res) => { res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ status: "ok", checks: { db: "ok", audit: "ok", speech: "ok" } })); });
+await new Promise<void>((r) => srv2.listen(port, "127.0.0.1", r));
+const r7 = await run();
+check("a pre-update snapshot does not count as a scheduled backup", !/ИСПРАВЛЕНО: backup/.test(r7.out));
+writeFileSync(join(root, "backups", "medsync-backup-20261130-120000.json"), "{}");
+const r8 = await run();
+check("a fresh scheduled backup clears the backup problem", /ИСПРАВЛЕНО: backup/.test(r8.out));
+await new Promise<void>((r) => srv2.close(() => r()));
 rmSync(root, { recursive: true, force: true });
 
 let bad = 0;

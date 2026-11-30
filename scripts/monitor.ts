@@ -2,7 +2,7 @@
 //   node --env-file=C:\MedSync\config\medsync.env node_modules\tsx\dist\cli.mjs scripts\monitor.ts --root C:\MedSync
 //
 // Проверяет: отвечает ли сервер (/api/health), база, журнал аудита, распознавание речи, место на диске, срок сертификата,
-// давность резервной копии. О новой проблеме и о её исчезновении сообщает через ALERT_WEBHOOK_URL / ALERT_TELEGRAM_*
+// давность резервной копии по расписанию (BACKUP_DIR). О новой проблеме и о её исчезновении сообщает через ALERT_WEBHOOK_URL / ALERT_TELEGRAM_*
 // (без данных пациентов). Повторно об одной и той же проблеме не пишет; раз в сутки напоминает, если она не ушла.
 import { existsSync, readdirSync, readFileSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import https from "node:https";
@@ -59,11 +59,17 @@ if (existsSync(certFile)) {
   if (days < 30) problems.push({ key: "cert", text: `Сертификат сервера истекает через ${days} дн. (docs/INSTALL_WINDOWS.md, раздел 6.3)` });
 }
 
-const backups = join(root, "backups");
-if (existsSync(backups)) {
-  const newest = readdirSync(backups).map((f) => statSync(join(backups, f)).mtimeMs).sort((a, b) => b - a)[0];
-  const days = newest ? (Date.now() - newest) / 86_400_000 : Infinity;
-  if (days > 2) problems.push({ key: "backup", text: newest ? `Резервной копии нет уже ${Math.floor(days)} дн.` : "Резервных копий нет" });
+// Резервные копии по расписанию делает сам сервер в BACKUP_DIR (файлы medsync-backup-ГГГГММДД-ЧЧММСС.json).
+// Снимки перед обновлением (db-before-*) сюда не считаются: они не заменяют регулярные копии.
+const backupDir = process.env.BACKUP_DIR?.trim();
+if (!backupDir) problems.push({ key: "backup", text: "Резервные копии по расписанию выключены: не задан BACKUP_DIR" });
+else {
+  const every = Number(process.env.BACKUP_EVERY_MINUTES ?? 60);
+  const copies = existsSync(backupDir) ? readdirSync(backupDir).filter((f) => /^medsync-backup-\d{8}-\d{6}\.json$/.test(f)) : [];
+  const newest = copies.map((f) => statSync(join(backupDir, f)).mtimeMs).sort((a, b) => b - a)[0];
+  const hours = newest ? (Date.now() - newest) / 3_600_000 : Infinity;
+  // Тревога, если копии нет дольше трёх интервалов (но не раньше чем через 3 часа).
+  if (hours * 60 > Math.max(3 * every, 180)) problems.push({ key: "backup", text: newest ? `Свежей резервной копии нет уже ${Math.floor(hours)} ч` : "Резервных копий по расписанию ещё нет" });
 }
 
 // Сравнение с прошлым запуском: сообщаем только о новом, об исчезнувшем и раз в сутки о затянувшемся.
