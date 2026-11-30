@@ -333,6 +333,9 @@ export default function LiveTranscript({
               <span className="animate-pulse">●</span>
               <b>Идёт запись</b>
               <span className="tabular-nums">{String(Math.floor(elapsed / 60000)).padStart(2, "0")}:{String(Math.floor(elapsed / 1000) % 60).padStart(2, "0")}</span>
+              <span>
+                Говорит: <b>{speaker}</b> <span className="hidden opacity-80 md:inline">(клавиша S — сменить)</span>
+              </span>
               {micName && <span className="truncate opacity-90">{micName}</span>}
             </div>
           )}

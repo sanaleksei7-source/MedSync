@@ -29,7 +29,8 @@ export interface BackupResult {
   ms: number;
 }
 
-const NAME = /^medsync-backup-\d{8}-\d{6}\.json$/;
+// Время в имени — UTC, с буквой Z в конце, чтобы это было видно. Прежние имена без Z тоже считаются своими.
+const NAME = /^medsync-backup-\d{8}-\d{6}Z?\.json$/;
 
 /** BACKUP_DIR — куда класть копии (без него копий по расписанию нет); BACKUP_EVERY_MINUTES (60); BACKUP_KEEP (48). */
 export function policyFromEnv(env: NodeJS.ProcessEnv): BackupPolicy | null {
@@ -78,7 +79,7 @@ export async function backupOnce(db: Db, ring: Keyring, patients: Patient[], pol
     if (problems.length) return { ok: false, removed, problems, ms: Date.now() - started };
 
     mkdirSync(policy.dir, { recursive: true });
-    const file = join(policy.dir, `medsync-backup-${stamp(now)}.json`);
+    const file = join(policy.dir, `medsync-backup-${stamp(now)}Z.json`);
     if (existsSync(file)) throw new Error(`файл ${file} уже существует`);
     const part = `${file}.part`;
     writeFileSync(part, text, { flag: "wx" });

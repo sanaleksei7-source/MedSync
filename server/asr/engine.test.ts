@@ -54,7 +54,9 @@ t.push(["empty input", mergeTokens([]).length === 0]);
 
 // Движки
 const m = new MockEngine();
-t.push(["mock labelled", (await m.transcribe(pcm)).text.startsWith("[тестовое распознавание")]);
+const mockText = (await m.transcribe(pcm)).text;
+t.push(["mock labelled", mockText.startsWith("Тестовое распознавание")]);
+t.push(["mock text is not dropped as a sound annotation or a hallucination", !isNonSpeechAnnotation(mockText) && !isHallucination(mockText)]);
 t.push(["no engine by default", engineFromEnv({}) === null]);
 t.push(["mock via env", engineFromEnv({ ASR_ENGINE: "mock" })?.name === "mock"]);
 t.push(["unsafe env url throws", throws(() => engineFromEnv({ ASR_URL: "https://api.example.com" }))]);

@@ -156,7 +156,8 @@ export class MockEngine implements AsrEngine {
   private n = 0;
   async transcribe(pcm: Int16Array): Promise<AsrResult> {
     this.n++;
-    return { text: `[тестовое распознавание ${this.n}: ${(pcm.length / SAMPLE_RATE).toFixed(1)} с]` };
+    // Без скобок: текст в [квадратных] или (круглых) скобках сервер считает описанием звука и отбрасывает (isNonSpeechAnnotation).
+    return { text: `Тестовое распознавание ${this.n}: фрагмент ${(pcm.length / SAMPLE_RATE).toFixed(1)} с, модели нет` };
   }
 }
 

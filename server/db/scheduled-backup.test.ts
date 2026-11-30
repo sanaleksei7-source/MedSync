@@ -72,6 +72,7 @@ const dir = mkdtempSync(join(tmpdir(), "medsync-backup-test-"));
 try {
   const policy = { dir, everyMs: 3_600_000, keep: 3 };
   writeFileSync(join(dir, "notes.txt"), "чужой файл");
+  writeFileSync(join(dir, "medsync-backup-20261130-070000.json"), "{}"); // копия старого образца, без Z
   const times = ["2026-11-30T08:00:00Z", "2026-11-30T09:00:00Z", "2026-11-30T10:00:00Z", "2026-11-30T11:00:00Z", "2026-11-30T12:00:00Z"].map((s) => new Date(s));
   const results = [];
   for (const now of times) results.push(await backupOnce(db, ring, patients, policy, now));
@@ -80,17 +81,18 @@ try {
   const newest = results[4];
   check("the saved file is a valid backup with the accounts", newest.ok && parseBackup(readFileSync(newest.file!, "utf-8")).users?.length === 2);
   const files = readdirSync(dir).sort();
-  check("only the newest 3 copies are kept", files.filter((f) => f.startsWith("medsync-backup-")).join(",") === "medsync-backup-20261130-100000.json,medsync-backup-20261130-110000.json,medsync-backup-20261130-120000.json");
+  check("only the newest 3 copies are kept", files.filter((f) => f.startsWith("medsync-backup-")).join(",") === "medsync-backup-20261130-100000Z.json,medsync-backup-20261130-110000Z.json,medsync-backup-20261130-120000Z.json");
   check("other files in the folder are never deleted", files.includes("notes.txt"));
   check("no half-written .part files are left", !files.some((f) => f.endsWith(".part")));
-  check("the result lists what was removed", results[4].removed.join() === "medsync-backup-20261130-090000.json" && results[3].removed.join() === "medsync-backup-20261130-080000.json");
+  check("old-style names without Z are recognised and pruned first", results[2].removed.join() === "medsync-backup-20261130-070000.json");
+  check("the result lists what was removed", results[4].removed.join() === "medsync-backup-20261130-090000Z.json" && results[3].removed.join() === "medsync-backup-20261130-080000Z.json");
   const again = await backupOnce(db, ring, patients, policy, times[4]);
   check("an existing copy is never overwritten", !again.ok && again.problems[0].includes("уже существует"));
 
   // Копия, которая не проходит проверку восстановления, не записывается и старые не удаляет.
   const before = readdirSync(dir).sort().join();
   const bad = await backupOnce(db, parseKeyring(`k1:${newKey()}`), patients, policy, new Date("2026-11-30T13:00:00Z"));
-  check("a copy that fails the restore check is not saved", !bad.ok && bad.problems.length > 0 && !existsSync(join(dir, "medsync-backup-20261130-130000.json")));
+  check("a copy that fails the restore check is not saved", !bad.ok && bad.problems.length > 0 && !existsSync(join(dir, "medsync-backup-20261130-130000Z.json")));
   check("...and older copies are kept", readdirSync(dir).sort().join() === before);
 
   // Расписание: копии не накладываются, остановка ждёт идущую копию.
