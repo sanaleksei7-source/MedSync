@@ -56,7 +56,7 @@ const srv2 = http.createServer((req, res) => { res.writeHead(200, { "Content-Typ
 await new Promise<void>((r) => srv2.listen(port, "127.0.0.1", r));
 const r7 = await run();
 check("a pre-update snapshot does not count as a scheduled backup", !/ИСПРАВЛЕНО: backup/.test(r7.out));
-writeFileSync(join(root, "backups", "medsync-backup-20261130-120000.json"), "{}");
+writeFileSync(join(root, "backups", "medsync-backup-20261130-120000Z.json"), "{}"); // имя с UTC-меткой Z (и старые имена без Z тоже считаются)
 const r8 = await run();
 check("a fresh scheduled backup clears the backup problem", /ИСПРАВЛЕНО: backup/.test(r8.out));
 await new Promise<void>((r) => srv2.close(() => r()));

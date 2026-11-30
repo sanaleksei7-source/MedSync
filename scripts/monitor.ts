@@ -59,13 +59,13 @@ if (existsSync(certFile)) {
   if (days < 30) problems.push({ key: "cert", text: `Сертификат сервера истекает через ${days} дн. (docs/INSTALL_WINDOWS.md, раздел 6.3)` });
 }
 
-// Резервные копии по расписанию делает сам сервер в BACKUP_DIR (файлы medsync-backup-ГГГГММДД-ЧЧММСС.json).
+// Резервные копии по расписанию делает сам сервер в BACKUP_DIR (файлы medsync-backup-ГГГГММДД-ЧЧММССZ.json, время UTC; старые имена без Z тоже).
 // Снимки перед обновлением (db-before-*) сюда не считаются: они не заменяют регулярные копии.
 const backupDir = process.env.BACKUP_DIR?.trim();
 if (!backupDir) problems.push({ key: "backup", text: "Резервные копии по расписанию выключены: не задан BACKUP_DIR" });
 else {
   const every = Number(process.env.BACKUP_EVERY_MINUTES ?? 60);
-  const copies = existsSync(backupDir) ? readdirSync(backupDir).filter((f) => /^medsync-backup-\d{8}-\d{6}\.json$/.test(f)) : [];
+  const copies = existsSync(backupDir) ? readdirSync(backupDir).filter((f) => /^medsync-backup-\d{8}-\d{6}Z?\.json$/.test(f)) : [];
   const newest = copies.map((f) => statSync(join(backupDir, f)).mtimeMs).sort((a, b) => b - a)[0];
   const hours = newest ? (Date.now() - newest) / 3_600_000 : Infinity;
   // Тревога, если копии нет дольше трёх интервалов (но не раньше чем через 3 часа).
