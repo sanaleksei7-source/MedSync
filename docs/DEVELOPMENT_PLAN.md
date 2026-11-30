@@ -70,7 +70,7 @@ How this is maintained: whenever a step moves, its Status cell, the stage counts
 
 | # | Step | Who | Done when | Status |
 |---|---|---|---|---|
-| 0.1 | Commit and push the work done since the last push (speech, recording tools, plans) | Claude, on the owner's go-ahead | GitHub matches the computer; CI is green | 🟡 pushed 2026-11-26 (GitHub matches the computer); CI result not yet checked |
+| 0.1 | Commit and push the work done since the last push (speech, recording tools, plans) | Claude, on the owner's go-ahead | GitHub matches the computer; CI is green | ✅ 2026-11-30: CI checked. It was green up to step 4.5 and red from `38e4f50`: two backup tests used Windows paths that Linux (the CI runner) reads as relative. Fixed in `a59f0b7`; CI green again (build, tests, scan, dependency audit, gitleaks). Separate: the Dependabot Vite 6→8 upgrade (pull request #5) fails CI and needs its own look; the GitHub repository is **public**, not private (owner to decide) |
 | 0.2 | Move the real voice recordings out of the OneDrive project folder (`docs/recordings/`) | Owner | Folder not inside the project | ✅ 2026-11-26 |
 | 0.3 | Turn on branch protection for `main` on GitHub | Owner | Settings → Branches rule exists | 🚫 owner |
 | 0.4 | Answer: which laptops and browsers do the doctors use (Windows? Chrome or Edge?), and where should the server and speech service run: on each laptop, on one clinic computer, or on an in-country server? Is the project folder allowed to move out of OneDrive? | Owner | Answers recorded in `docs/DEPLOY.md` | ⬜ |
