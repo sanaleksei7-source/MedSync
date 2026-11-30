@@ -8,6 +8,8 @@ import { Segmenter, toInt16 } from "../audio/segmenter";
 import { applySuggestion, suggestDrug } from "../audio/suggest";
 import { holdSession } from "../session/idle";
 import { copyText } from "../session/clipboard";
+import { isTypingTarget, liveShortcut } from "../ui/shortcuts";
+import { Kbd, ShortcutHelp } from "../ui/KeyHelp";
 
 /** Слова, в которых модель сомневается (уверенность ниже порога), подсвечиваются. Порог выбран по малой выборке и требует перепроверки. */
 const UNCERTAIN_BELOW = 0.7; // на 11 записях: при 0.5 ловится 49 % ошибок (7 % ложных тревог), при 0.7 — 76 % (20 %)
@@ -269,6 +271,34 @@ export default function LiveTranscript({
     }
   };
 
+  // ---- Работа с клавиатуры (шаг 1.5): R — запись, S — кто говорит, Ctrl+Enter — составить документ ----
+  const [help, setHelp] = useState(false);
+  const onKey = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  onKey.current = (e: KeyboardEvent) => {
+    const action = liveShortcut(e, isTypingTarget(document.activeElement as HTMLElement | null) || editing !== null);
+    if (!action) return;
+    if (action === "close") {
+      if (help) { e.preventDefault(); setHelp(false); }
+      return;
+    }
+    if (help) return;
+    e.preventDefault();
+    if (action === "help") return setHelp(true);
+    if (action === "record") {
+      if (!captureSupported()) return;
+      if (recording) stop();
+      else void start();
+      return;
+    }
+    if (action === "speaker") return setSpeaker((s) => (s === "Врач" ? "Пациент" : "Врач"));
+    if (action === "draft" && usable.length > 0 && !busy && !pending) void makeDraft();
+  };
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => onKey.current(e);
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
@@ -341,6 +371,21 @@ export default function LiveTranscript({
             ))}
             {pending && <span className="text-sm text-slate-500">распознаю…</span>}
           </div>
+          <p className="hidden text-xs text-slate-500 md:block">
+            Клавиши: <Kbd>R</Kbd> начать или остановить запись · <Kbd>S</Kbd> сменить говорящего · <Kbd>Ctrl</Kbd>+<Kbd>Enter</Kbd> составить документ · <Kbd>?</Kbd> все клавиши
+          </p>
+          {help && (
+            <ShortcutHelp
+              onClose={() => setHelp(false)}
+              items={[
+                [<Kbd>R</Kbd>, "начать или остановить запись"],
+                [<Kbd>S</Kbd>, "сменить, кто говорит: врач или пациент"],
+                [<><Kbd>Ctrl</Kbd> + <Kbd>Enter</Kbd></>, "составить документ (когда есть текст)"],
+                [<><Kbd>Tab</Kbd>, <Kbd>Enter</Kbd></>, "перейти к строке и исправить её; Enter в поле — сохранить"],
+                [<Kbd>?</Kbd>, "это окно"],
+              ]}
+            />
+          )}
           {error && <p className="text-sm text-red-600">{error}</p>}
           <section className="rounded bg-white p-4 shadow-sm">
             <h2 className="mb-2 font-medium">Расшифровка</h2>
@@ -360,6 +405,7 @@ export default function LiveTranscript({
                           value={r.text}
                           onChange={(e) => setRows((all) => all.map((x) => (x.id === r.id ? { ...x, text: e.target.value, words: undefined } : x)))}
                           onBlur={() => commitEdit(r.id)}
+                          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
                           className="w-full rounded border border-transparent px-1 hover:border-slate-300 focus:border-teal-500"
                           aria-label={`Реплика ${r.id}`}
                         />

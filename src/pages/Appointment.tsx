@@ -7,6 +7,8 @@ import { api, ApiError } from "../api";
 import { blockingConflicts, finalizeSections, keyOf, uncheckedKeys, type Action, type Decision } from "../domain/rules";
 import type { VisitView } from "../domain/visit";
 import type { PatientView } from "../domain/patient";
+import { isTypingTarget, stepIndex, visitShortcut } from "../ui/shortcuts";
+import { Kbd, ShortcutHelp } from "../ui/KeyHelp";
 
 const plural = (n: number) =>
   n % 10 === 1 && n % 100 !== 11 ? "факт" : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? "факта" : "фактов";
@@ -109,6 +111,8 @@ function Session({ initial, resumed, onBack }: { initial: VisitView; resumed: bo
   const [busy, setBusy] = useState(false);
   const lineRefs = useRef<Record<number, HTMLLIElement | null>>({});
   const stmtRefs = useRef<Record<string, HTMLLIElement | null>>({});
+  const signRef = useRef<HTMLButtonElement | null>(null);
+  const [help, setHelp] = useState(false);
 
   useEffect(() => {
     if (shown >= transcript.length) return;
@@ -183,6 +187,72 @@ function Session({ initial, resumed, onBack }: { initial: VisitView; resumed: bo
     await send("sign", {});
   };
 
+  // ---- Работа с клавиатуры (шаг 1.5) ----
+  // То, что требует решения врача: открытые конфликты с аллергией и жёлтые факты, в порядке на экране.
+  const focusAttention = (dir: 1 | -1) => {
+    const items = [...document.querySelectorAll<HTMLElement>("[data-attn]")];
+    if (!items.length) {
+      signRef.current?.focus(); // проверять больше нечего — к подписи
+      return;
+    }
+    const current = items.findIndex((el) => el.contains(document.activeElement));
+    const next = items[stepIndex(items.length, current, dir)];
+    next?.focus();
+    next?.scrollIntoView({ block: "center", behavior: "smooth" });
+  };
+  // После решения текущий пункт исчезает из списка — фокус переходит к следующему (или к подписи).
+  const thenNext = () => setTimeout(() => focusAttention(1), 80);
+  const textOf = (k: string) => {
+    const [si, i] = k.split("-").map(Number);
+    return doc[si]?.statements[i]?.text ?? "";
+  };
+
+  const onKey = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  onKey.current = (e: KeyboardEvent) => {
+    const action = visitShortcut(e, isTypingTarget(document.activeElement as HTMLElement | null) || editing !== null);
+    if (!action) return;
+    if (action === "close") {
+      if (help) { e.preventDefault(); setHelp(false); }
+      return;
+    }
+    if (help) return;
+    e.preventDefault();
+    if (action === "help") return setHelp(true);
+    if (action === "next" || action === "prev") return focusAttention(action === "next" ? 1 : -1);
+    if (action === "sign") {
+      if (pct === 100 && !busy) void sign();
+      return;
+    }
+    const el = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-attn]");
+    if (!el || busy) return;
+    if (el.dataset.attn === "conflict") {
+      const line = Number(el.dataset.line);
+      if (action === "keep") void ackConflict(line).then(thenNext);
+      if (action === "remove") void removeConflict(line).then(thenNext);
+      return;
+    }
+    const k = el.dataset.key ?? "";
+    if (action === "keep") void decide(k, textOf(k), { action: "kept" }).then(thenNext);
+    if (action === "remove") void decide(k, textOf(k), { action: "removed" }).then(thenNext);
+    if (action === "edit") { setDraft(textOf(k)); setEditing(k); }
+  };
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => onKey.current(e);
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+
+  const helpItems: [React.ReactNode, string][] = [
+    [<><Kbd>N</Kbd></>, "следующий пункт для проверки (конфликт с аллергией или жёлтый факт); когда их нет — к кнопке подписи"],
+    [<><Kbd>Shift</Kbd> + <Kbd>N</Kbd></>, "предыдущий пункт"],
+    [<Kbd>1</Kbd>, "оставить (у аллергии — «назначение проверено, оставить»)"],
+    [<Kbd>2</Kbd>, "убрать (у аллергии — «убрать назначение»)"],
+    [<Kbd>3</Kbd>, "исправить факт; Enter — сохранить, Esc — отменить"],
+    [<><Kbd>Ctrl</Kbd> + <Kbd>Enter</Kbd></>, "подписать (когда документ заполнен и всё проверено)"],
+    [<><Kbd>Tab</Kbd>, <Kbd>Shift</Kbd> + <Kbd>Tab</Kbd></>, "перейти к следующей или предыдущей кнопке"],
+    [<Kbd>?</Kbd>, "это окно"],
+  ];
+
   const changeLog = (
     <div className="mt-4 rounded bg-white p-4 text-sm shadow-sm">
       <h2 className="mb-2 font-medium">Журнал изменений</h2>
@@ -239,7 +309,7 @@ function Session({ initial, resumed, onBack }: { initial: VisitView; resumed: bo
         </article>
         {!sent ? (
           <div className="flex flex-col gap-2 sm:flex-row print:hidden">
-            <button onClick={() => setSent(true)} className="rounded bg-teal-600 px-4 py-3 text-sm text-white sm:py-2">Отправить в медкарту</button>
+            <button autoFocus onClick={() => setSent(true)} className="rounded bg-teal-600 px-4 py-3 text-sm text-white sm:py-2">Отправить в медкарту</button>
             <button onClick={() => window.print()} className="rounded border px-4 py-3 text-sm sm:py-2">Печать / PDF</button>
           </div>
         ) : (
@@ -249,7 +319,7 @@ function Session({ initial, resumed, onBack }: { initial: VisitView; resumed: bo
             </p>
             <div className="flex flex-col gap-2 sm:flex-row">
               <button onClick={() => window.print()} className="rounded border px-4 py-3 text-sm sm:py-2">Печать / PDF</button>
-              <button onClick={onBack} className="rounded bg-teal-600 px-4 py-3 text-sm text-white sm:py-2">Новый документ</button>
+              <button autoFocus onClick={onBack} className="rounded bg-teal-600 px-4 py-3 text-sm text-white sm:py-2">Новый документ</button>
             </div>
           </div>
         )}
@@ -268,10 +338,19 @@ function Session({ initial, resumed, onBack }: { initial: VisitView; resumed: bo
       {patient.allergies.length > 0 && (
         <p className="text-sm text-slate-600">Аллергии: <b>{patient.allergies.join(", ")}</b></p>
       )}
+      <p className="hidden text-xs text-slate-500 md:block">
+        Клавиши: <Kbd>N</Kbd> следующий пункт для проверки · <Kbd>1</Kbd> оставить · <Kbd>2</Kbd> убрать · <Kbd>3</Kbd> исправить ·{" "}
+        <Kbd>Ctrl</Kbd>+<Kbd>Enter</Kbd> подписать · <Kbd>?</Kbd> все клавиши
+      </p>
+      {help && <ShortcutHelp items={helpItems} onClose={() => setHelp(false)} />}
       {conflicts.map((c) => {
         const open = blocking.includes(c);
         return (
-          <div key={c.lineId} className="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-900">
+          <div
+            key={c.lineId}
+            {...(open ? { "data-attn": "conflict", "data-line": c.lineId, tabIndex: 0 } : {})}
+            className="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-900 focus-visible:outline-2 focus-visible:outline-red-600"
+          >
             <b>⚠ Аллергия на {c.allergen}.</b> В реплике #{c.lineId} назначен «{c.drug}» (та же группа препаратов).
             {open ? (
               <span className="mt-2 flex flex-wrap gap-2 md:ml-2 md:mt-0 md:inline-flex md:gap-1">
@@ -330,6 +409,7 @@ function Session({ initial, resumed, onBack }: { initial: VisitView; resumed: bo
                         key={k}
                         ref={(el) => { stmtRefs.current[k] = el; }}
                         tabIndex={0}
+                        {...(flagged && editing !== k ? { "data-attn": "fact", "data-key": k } : {})}
                         className={`rounded px-1.5 py-0.5 focus-visible:outline-2 focus-visible:outline-teal-600 ${flagged ? "bg-yellow-100" : ""}`}
                         onMouseEnter={() => focusLine(st.sourceIds)}
                         onMouseLeave={() => setHot([])}
@@ -342,6 +422,17 @@ function Session({ initial, resumed, onBack }: { initial: VisitView; resumed: bo
                               autoFocus
                               value={draft}
                               onChange={(e) => setDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
+                                  e.preventDefault();
+                                  void decide(k, st.text, { action: "edited", text: draft }).then(thenNext);
+                                } else if (e.key === "Escape") {
+                                  e.preventDefault();
+                                  setEditing(null);
+                                  setTimeout(() => stmtRefs.current[k]?.focus(), 0);
+                                }
+                              }}
+                              aria-label="Исправленный текст факта"
                               className="flex-1 rounded border px-1"
                             />
                             <button className="rounded bg-teal-600 px-2 text-white" onClick={() => decide(k, st.text, { action: "edited", text: draft })}>OK</button>
@@ -378,11 +469,12 @@ function Session({ initial, resumed, onBack }: { initial: VisitView; resumed: bo
           {allergyWarn && <p className="mb-1 text-sm text-red-600">Сначала решите вопрос с аллергией</p>}
           {warn && <p className="mb-1 text-sm text-red-600">Сначала проверьте жёлтые факты</p>}
           <button
+            ref={signRef}
             disabled={pct < 100 || busy}
             onClick={sign}
             className="sticky bottom-20 z-10 mt-2 w-full rounded bg-teal-600 px-4 py-3 text-sm text-white shadow-lg disabled:opacity-40 md:static md:w-auto md:py-2 md:shadow-none"
           >
-            Подписать ЭЦП
+            Подписать ЭЦП <span className="ml-1 hidden text-xs opacity-80 md:inline">Ctrl+Enter</span>
           </button>
           </div>
         </section>
