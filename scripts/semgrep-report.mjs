@@ -22,6 +22,8 @@ for (const r of results) {
   const msg = (r.extra?.message ?? "").split("\n")[0].slice(0, 300);
   console.log(`::${level} file=${escProp(r.path)},line=${r.start?.line ?? 1},title=${escProp(`Semgrep ${rule}`)}::${esc(msg)}`);
 }
+// GitHub показывает не больше 10 предупреждений на шаг: полный список — одной заметкой, чтобы ничего не терялось.
+if (results.length) console.log(`::notice title=${escProp(`Semgrep: все находки (${results.length})`)}::${esc(results.map((r) => `${(r.extra?.severity ?? "").toUpperCase()} ${r.path}:${r.start?.line ?? ""} ${r.check_id}`).join("\n"))}`);
 for (const e of errors.slice(0, 10)) console.log(`::warning title=Semgrep error::${esc((e.message ?? e.type ?? "error").toString().slice(0, 300))}`);
 
 const lines = [

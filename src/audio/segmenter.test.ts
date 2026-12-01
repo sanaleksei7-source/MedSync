@@ -3,7 +3,8 @@ import { Segmenter, toInt16 } from "./segmenter";
 const SR = 16000;
 const FRAME = 128;
 const tone = (ms: number, amp: number) => Float32Array.from({ length: Math.round((ms / 1000) * SR) }, (_, i) => Math.sin(i / 6) * amp);
-const quiet = (ms: number) => Float32Array.from({ length: Math.round((ms / 1000) * SR) }, () => (Math.random() - 0.5) * 0.004);
+// Semgrep node_insecure_random_generator: шум для теста, не для безопасности.
+const quiet = (ms: number) => Float32Array.from({ length: Math.round((ms / 1000) * SR) }, () => (Math.random() - 0.5) * 0.004); // nosemgrep
 
 function feed(seg: Segmenter, audio: Float32Array): Float32Array[] {
   const out: Float32Array[] = [];
@@ -74,7 +75,8 @@ const t: [string, boolean][] = [];
 
 // Шумная комната: порог подстраивается
 {
-  const noisy = (ms: number) => Float32Array.from({ length: Math.round((ms / 1000) * SR) }, () => (Math.random() - 0.5) * 0.04);
+  // Semgrep node_insecure_random_generator: шум для теста, не для безопасности.
+  const noisy = (ms: number) => Float32Array.from({ length: Math.round((ms / 1000) * SR) }, () => (Math.random() - 0.5) * 0.04); // nosemgrep
   const s = new Segmenter({ sampleRate: SR });
   const out = [...feed(s, concat(noisy(8000), tone(1500, 0.3), noisy(1500))), ...s.flush()];
   t.push(["noise floor adapts: speech still found in a noisy room", out.length >= 1 && out.length <= 2]);
