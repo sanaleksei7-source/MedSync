@@ -9,7 +9,8 @@ import { canAccessPatient, can, type Actor } from "./rbac";
 import { BreakGlass, GRANT_MS, REASONS, isReason } from "./breakglass";
 import { ROLES, USERNAME, otpauthUri, passwordProblem, publicUser, tempPassword, type UserRecord } from "./accounts";
 import type { Signer } from "./signer";
-import { MAX_SECONDS, MIN_SECONDS, SAMPLE_RATE, SILENCE_RMS, isHallucination, isNonSpeechAnnotation, rms, type AsrEngine } from "./asr/engine";
+import { MAX_SECONDS, MIN_SECONDS, SAMPLE_RATE, SILENCE_RMS, isHallucination, isNonSpeechAnnotation, rms, type AsrEngine, type AsrResult, type AsrWord } from "./asr/engine";
+import { VoiceSessions, linesToRelabel, observe, runText, splitByVoice, type VoiceSession } from "./voices";
 import { patients } from "./patients";
 import { docs, type Line, type Section } from "../src/data/script";
 import { MAX_OPEN_PER_USER, MemoryVisitStore, applyChanges, VersionConflictError, blockersFor, clampSections, createVisit, documentHash, isDocType, parseLines, toView, toSummary, appendAsrLine, applyLineOps, applyRxOps, replaceLines, type VisitStore } from "./visits";
@@ -123,6 +124,9 @@ export function createHandler(deps: Deps) {
   const refreshLimiter = new RateLimiter(60, 60_000); // обновление токена идёт каждые несколько минут, 60 в минуту с адреса клиники хватает
   const extractLimiter = new RateLimiter(10, 60_000);
   const asrLimiter = new RateLimiter(60, 60_000); // сегмент речи ≈ 5–25 с, 60 в минуту хватает с запасом
+  // Шаг 2.6: если движок умеет поток с номерами голосов — один поток на приём, роли голосов в памяти сервера.
+  const voiceSessions = deps.asr?.openStream ? new VoiceSessions(() => deps.asr!.openStream!()) : null;
+  if (voiceSessions) setInterval(() => voiceSessions.sweep((deps.now ?? Date.now)()), 30_000).unref();
 
   // Журнал пишется по очереди; если запись не удалась, действия без следа в журнале не допускаются (503).
   let auditQueue: Promise<void> = Promise.resolve();
@@ -287,7 +291,7 @@ export function createHandler(deps: Deps) {
       return send(res, 200, { ok: true }, { "Set-Cookie": `${COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${deps.secureCookie ? "; Secure" : ""}` });
     }
 
-    if (req.method === "GET" && url === "/api/me") return send(res, 200, { id: user.id, name: user.name, role: user.role, setup: user.setup ?? null, asr: deps.asr ? (deps.asr.kind ?? "local") : null, clinic: deps.clinic ?? { name: "Клиника (демо)" } });
+    if (req.method === "GET" && url === "/api/me") return send(res, 200, { id: user.id, name: user.name, role: user.role, setup: user.setup ?? null, asr: deps.asr ? (deps.asr.kind ?? "local") : null, speakers: voiceSessions ? "voice" : "manual", clinic: deps.clinic ?? { name: "Клиника (демо)" } });
 
     // ---- учётная запись: смена пароля, второй фактор, экстренный доступ, управление пользователями ----
     const readBody = async (): Promise<Record<string, unknown> | null> => {
@@ -460,7 +464,7 @@ export function createHandler(deps: Deps) {
     }
 
     /** Распознаёт сегмент речи из тела запроса. Звук существует только в памяти этого запроса: не пишется на диск и не попадает в журнал. */
-    const recognize = async (): Promise<{ status: number; body: { error: string } | { text: string; words?: { w: string; p: number }[]; dropped?: string } }> => {
+    const recognize = async (transcribe?: (pcm: Int16Array) => Promise<AsrResult>): Promise<{ status: number; body: { error: string } | { text: string; words?: AsrWord[]; dropped?: string } }> => {
       if (!can(actor, "asr.run")) return { status: 403, body: { error: "Недостаточно прав" } };
       if (!deps.asr) return { status: 503, body: { error: "Сервис распознавания речи не настроен (см. docs/ASR_DESIGN.md)" } };
       if (!asrLimiter.allow(user.id)) return { status: 429, body: { error: "Слишком много запросов" } };
@@ -473,7 +477,7 @@ export function createHandler(deps: Deps) {
       log({ actor: user.id, action: "asr.segment", detail: { seconds: Math.round(seconds * 10) / 10 } });
       if (rms(pcm) < SILENCE_RMS) return { status: 200, body: { text: "", dropped: "silence" } };
       try {
-        const { text, words } = await deps.asr.transcribe(pcm);
+        const { text, words } = await (transcribe ?? ((x: Int16Array) => deps.asr!.transcribe(x)))(pcm);
         speech = { ok: true, at: now() };
         if (isHallucination(text)) return { status: 200, body: { text: "", dropped: "hallucination" } };
         if (isNonSpeechAnnotation(text)) return { status: 200, body: { text: "", dropped: "annotation" } };
@@ -513,7 +517,7 @@ export function createHandler(deps: Deps) {
 
     // ---- приёмы: расшифровка, черновик и решения врача хранит сервер ----
     const HISTORY_LIMIT = 100;
-    const visitUrl = /^\/api\/visits(?:\/([0-9a-f]{32}))?(?:\/(transcript|extract|decisions|sign|lines|asr|prescriptions))?$/.exec(url);
+    const visitUrl = /^\/api\/visits(?:\/([0-9a-f]{32}))?(?:\/(transcript|extract|decisions|sign|lines|asr|prescriptions|voices))?$/.exec(url);
     if (visitUrl) {
       const [, visitId, action] = visitUrl;
 
@@ -570,19 +574,86 @@ export function createHandler(deps: Deps) {
           if (v.source === "demo") return send(res, 409, { error: "Демо-разговор менять нельзя" });
           const sp = req.headers["x-speaker"];
           if (sp !== "doctor" && sp !== "patient") return send(res, 400, { error: "Нужен заголовок X-Speaker: doctor или patient" });
-          const r = await recognize();
+          const selected = sp === "doctor" ? "Врач" : "Пациент";
+          let session: VoiceSession | null = null;
+          if (voiceSessions) {
+            try { session = voiceSessions.get(v.id, now()); } catch (e) { return send(res, 503, { error: e instanceof Error ? e.message : "Распознавание недоступно" }); }
+          }
+          const r = await recognize(session ? (pcm) => session!.stream.transcribe(pcm) : undefined);
+          if (r.status === 502 && session) voiceSessions!.drop(v.id); // поток сломан: следующая фраза откроет новый (голоса начнутся заново)
           if (r.status !== 200 || !("text" in r.body) || !r.body.text.trim()) return send(res, r.status, r.body);
-          const line = appendAsrLine(v, sp === "doctor" ? "Врач" : "Пациент", r.body.text, user.id, iso);
-          if (typeof line === "string") return send(res, 409, { error: line });
+          const words = r.body.words;
+          // Без потока или без номеров голосов — одна реплика с ролью переключателя, как раньше.
+          const runs = session && words?.some((w) => w.s !== undefined) ? splitByVoice(words) : [{ words: words ?? [], text: r.body.text }];
+          const out: { line: Line; words?: AsrWord[]; voice?: number }[] = [];
+          const logFrom = v.lineLog.length;
+          const changedVoices = new Set<number>();
+          for (const run of runs) {
+            const text = "text" in run ? run.text : runText(run);
+            if (!text) continue;
+            const voice = "voice" in run ? run.voice : undefined;
+            // По голосу: кто врач, решается по словам (voices.observe); без номера голоса — по переключателю.
+            if (session) for (const c of observe(session, voice, text)) changedVoices.add(c);
+            const role = session && voice !== undefined ? session.roles.get(voice)! : selected;
+            const line = appendAsrLine(v, role, text, user.id, iso);
+            if (typeof line === "string") return send(res, 409, { error: line });
+            if (session && voice !== undefined) session.lineVoice.set(line.id, voice);
+            out.push({ line, ...(run.words.length ? { words: run.words.map(({ w, p }) => ({ w, p })) } : {}), ...(voice !== undefined ? { voice } : {}) });
+          }
+          if (!out.length) return send(res, 200, { text: "", dropped: "empty" });
+          // Роли голосов поменялись: прежние реплики этих голосов переписываются (в истории правок — как «auto»).
+          const relabeled: { id: number; speaker: Line["speaker"] }[] = [];
+          if (session) {
+            for (const voice of changedVoices) {
+              const role = session.roles.get(voice)!;
+              const ids = linesToRelabel(session, v.lines, voice, role);
+              for (let i = 0; i < ids.length; i += 50) {
+                const changes = applyLineOps(v, ids.slice(i, i + 50).map((id) => ({ op: "speaker", id, speaker: role })), "auto", iso);
+                if (typeof changes === "string") return send(res, 409, { error: changes });
+              }
+              relabeled.push(...ids.map((id) => ({ id, speaker: role })));
+            }
+          }
           await visits.save(v);
-          logLines(v.lineLog.slice(-1));
-          return send(res, 200, { line, ...(r.body.words ? { words: r.body.words } : {}) });
+          logLines(v.lineLog.slice(logFrom));
+          // line и words — первая реплика (как раньше); lines — все, если фраза разделилась по голосам; relabeled — переписанные прежние
+          return send(res, 200, { line: out[0].line, ...(out[0].words ? { words: out[0].words } : {}), ...(session ? { lines: out, relabeled } : {}) });
         }
         if (isPost && action) {
           if (v.status === "signed") return send(res, 409, { error: "Документ уже подписан и не меняется" });
           let body: Record<string, unknown> = {};
           try { body = (await readJson(req)) as Record<string, unknown>; } catch { return send(res, 400, { error: "Неверные данные запроса" }); }
           if (!body || typeof body !== "object") return send(res, 400, { error: "Неверные данные запроса" });
+
+          if (action === "voices") {
+            // Врач меняет роль голоса: все реплики этого голоса и следующие его фразы получают новую роль.
+            if (v.source === "demo") return send(res, 409, { error: "Демо-разговор менять нельзя" });
+            const session = voiceSessions?.peek(v.id);
+            if (!session) return send(res, 409, { error: "Для этого приёма голоса не различаются (запись по голосу не идёт)" });
+            const voice = body.voice;
+            const role = body.role === "doctor" ? "Врач" : body.role === "patient" ? "Пациент" : null;
+            if (typeof voice !== "number" || !session.roles.has(voice) || !role) return send(res, 400, { error: "Неверные данные запроса" });
+            // Врач один: голос стал врачом — остальные пациенты; врач стал пациентом и голосов два — другой становится врачом.
+            const wanted = new Map(session.roles);
+            wanted.set(voice, role);
+            if (role === "Врач") for (const other of wanted.keys()) { if (other !== voice) wanted.set(other, "Пациент"); }
+            else if (session.roles.get(voice) === "Врач" && wanted.size === 2) for (const other of wanted.keys()) { if (other !== voice) wanted.set(other, "Врач"); }
+            session.manual = true; // врач решил сам — автоматика в этом приёме роли больше не меняет
+            let total = 0;
+            for (const [vc, r] of wanted) {
+              session.roles.set(vc, r);
+              const ids = linesToRelabel(session, v.lines, vc, r);
+              for (let i = 0; i < ids.length; i += 50) {
+                const changes = applyLineOps(v, ids.slice(i, i + 50).map((id) => ({ op: "speaker", id, speaker: r })), user.id, iso);
+                if (typeof changes === "string") return send(res, 409, { error: changes });
+                logLines(changes);
+              }
+              total += ids.length;
+            }
+            if (total) await visits.save(v);
+            log({ actor: user.id, action: "visit.voice", target: v.id, detail: { voice, lines: total } });
+            return send(res, 200, { ...toView(v, patient), voices: Object.fromEntries(session.roles) });
+          }
 
           if (action === "transcript") {
             if (v.source === "demo") return send(res, 409, { error: "Демо-разговор менять нельзя" });

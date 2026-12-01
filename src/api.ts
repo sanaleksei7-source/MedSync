@@ -116,6 +116,8 @@ export interface Me {
   setup?: "password" | "totp" | null;
   /** Куда уходит звук при живой записи: на компьютер клиники, в облако, или никуда (заглушка). null — распознавание не настроено. */
   asr?: "local" | "cloud" | "test" | null;
+  /** Кто говорит: manual — переключатель врача; voice — по голосу (поток Deepgram, шаг 2.6), переключатель задаёт роль нового голоса. */
+  speakers?: "voice" | "manual";
   /** Реквизиты клиники для печатных документов. */
   clinic?: { name: string; address?: string; phone?: string };
 }

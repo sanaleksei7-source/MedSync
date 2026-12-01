@@ -127,6 +127,15 @@ bad.close();
   const eu = new DeepgramEngine("k", { region: "eu", model: "nova-3-medical", language: "multi", fetchFn: reply(200, ok) });
   await eu.transcribe(pcm);
   t.push(["deepgram: EU region and model/language are configurable", new URL(url).origin === "https://api.eu.deepgram.com" && new URL(url).searchParams.get("model") === "nova-3-medical" && new URL(url).searchParams.get("language") === "multi"]);
+  t.push(["deepgram: no speaker separation unless asked", u.searchParams.get("diarize") === null && r.words?.every((w) => w.s === undefined && w.t === undefined) === true]);
+  const diar = { results: { channels: [{ alternatives: [{ transcript: "Да. Нет.", words: [
+    { word: "да", punctuated_word: "Да.", confidence: 0.9, speaker: 0, start: 0.5 },
+    { word: "нет", punctuated_word: "Нет.", confidence: 0.8, speaker: 1, start: 1.25 },
+  ] }] }] } };
+  const dz = new DeepgramEngine("k", { diarize: true, fetchFn: reply(200, diar) });
+  const rd = await dz.transcribe(pcm);
+  t.push(["deepgram: diarize asks for speakers and keeps the privacy flag", new URL(url).searchParams.get("diarize") === "true" && new URL(url).searchParams.get("mip_opt_out") === "true"]);
+  t.push(["deepgram: diarize returns speaker number and start time per word", rd.words?.[0].s === 0 && rd.words?.[1].s === 1 && rd.words?.[1].t === 1.25]);
   t.push(["deepgram: unknown region refused (the key cannot be sent elsewhere)", throws(() => new DeepgramEngine("k", { region: "evil.example" }))]);
   t.push(["deepgram: odd model or language refused", throws(() => new DeepgramEngine("k", { model: "x&mip_opt_out=false" })) && throws(() => new DeepgramEngine("k", { language: "ru&x=1" }))]);
   t.push(["deepgram: empty key refused", throws(() => new DeepgramEngine(" "))]);

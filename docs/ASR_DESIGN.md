@@ -21,7 +21,7 @@ Doctor's browser                  MedSync Node server                 ASR servic
 - **Server:** `POST /api/asr` (`server/app.ts`) needs a logged-in doctor, accepts raw 16-bit PCM only (0.3–30 s), limits 60 segments per user per minute, rejects silence by loudness, drops known Whisper hallucination phrases ("Продолжение следует", "Субтитры…", "Спасибо за просмотр"), and returns the text. It records only the duration of each segment in the audit log.
 - **Engine:** `server/asr/engine.ts`. `HttpWhisperEngine` talks to a whisper.cpp-compatible `POST /inference` (multipart file, `language=ru`, `response_format=json`, answer `{"text": "..."}`). `MockEngine` (`ASR_ENGINE=mock`) returns a clearly labelled test string so the microphone path can be checked without a model.
 - **Local-only rule (enforced in code):** `ASR_URL` must point to the same machine. A LAN address (10.x, 192.168.x, 172.16–31.x) is accepted only with `https`. Any other host is refused unless `ASR_ALLOW_REMOTE=1` **and** `https` — meant for a legally approved in-country service only. The server refuses to start with an unsafe address.
-- **Speaker labels:** diarization (separating voices) is not attempted. The "Врач / Пациент" buttons stay; the label is the one selected when the phrase ends. A realistic upgrade is two microphones (one per speaker) so the channel decides the speaker.
+- **Speaker labels:** automatic voice separation is not used (tested in section 12: it does not work on per-phrase requests). The "Врач / Пациент" buttons stay; the label is the one selected when the phrase ends. A realistic upgrade is two microphones (one per speaker) so the channel decides the speaker.
 - **Output:** numbered lines `{id, speaker, text}`, the same format the rest of the app uses. The doctor can edit or delete any line before "Составить документ"; the page blocks drafting while phrases are still being recognized.
 
 Configuration (`.env`, not committed):
@@ -278,3 +278,66 @@ It did fix one thing: Омепразол was right (nova-3 wrote «Альмеп�
 **Dose check.** When a drug (written correctly, or misheard but recognisable) is followed by a dose that is not among its strengths in the formulary, the line gets an orange note, for example «Доза «28 мг» для «омепразол»: в формуляре бывает 10, 20, 40 мг. Проверьте». Two numbers before a unit («80 50 мг», the split 850 mg from section 10.1) are always flagged. Doses in other units (syrup in ml against tablets in mg) are not compared. This is a prompt to check, not a block: a doctor may prescribe half a tablet or two.
 
 **Not done:** the real formulary (needs the clinic), choosing a drug from the formulary instead of trusting speech (step 2.5), Kyrgyz names.
+
+## 12. Who is speaking: doctor or patient (step 2.6, 2026-11-30)
+
+**Why it matters.** The allergy check on the transcript, the drug suggestions and the dose check look only at the doctor's lines. A doctor line credited to the patient hides its drug from those checks, and a patient line credited to the doctor can turn «со слов пациента» into a doctor's statement. (Drugs picked from the formulary, step 2.5, are checked against allergies whatever the labels say, so the picker is the safety net here.)
+
+**Today.** The doctor switches the speaker by hand (S key or the button); each phrase gets the label that is selected when it ends. Nothing automatic.
+
+**Test.** Deepgram can number voices itself (`diarize=true`, now an opt-in option of `DeepgramEngine`; off in the app). The owner's 11 recordings are one voice, so three fictional doctor–patient conversations were made offline with the Russian voices built into Windows (Pavel, male; Irina, female): the demo visit, a follow-up with many one-word answers, and one where the patient speaks first (42 lines, about 2.5 minutes; `npm run asr:dialogues -- <folder>`). They were sent to Deepgram `nova-3` with the owner's OK, two ways (`npm run asr:diarize -- <folder>`): the whole conversation in one request, and each line as its own request, the way the recording page sends audio now.
+
+| | Whole conversation, one request | Line by line (how the page sends audio now) |
+|---|---|---|
+| Voices found | 2 in every conversation | **1**: every line came back as voice 0 |
+| Words with the right speaker (best mapping of voices to roles) | 100 %, 97 %, 93 % | 76 %, 72 %, 67 % (only because the doctor talks more) |
+| Lines with the right speaker (best mapping) | 100 %, 88 %, 90 % | 69 %, 50 %, 50 % |
+| Rule «the first voice is the doctor» | right in 2 of 3; **all wrong (10 %) when the patient spoke first** | — |
+| Lines wrong in the whole-conversation mode | «Да.», «Спасибо, доктор.» (patient), «Что давали от температуры?» (doctor) | every patient line |
+
+**Reading.**
+- **Line by line, Deepgram cannot tell the speakers apart at all:** voice numbers start again in every request, so each phrase is "voice 0". Turning `diarize` on in the current live path would do nothing useful.
+- **On a whole conversation it separates two very different synthetic voices well**, but still loses short replies («Да.», «Нет.»), which are exactly the answers to «аллергия есть?». And it does not know *which* voice is the doctor: the simple «first voice» rule failed completely when the patient spoke first.
+- These are two easy, very different synthetic voices with no overlap and a quiet room. Real visits (two people of the same sex, interruptions, a child, a relative) will be worse. **This is an upper bound, not a validation.**
+
+**Options and recommendation (the owner decides).**
+
+| Option | Works offline | What it needs | Risk |
+|---|---|---|---|
+| A. Manual switch (today) | yes | nothing new | the doctor forgets to switch; costs attention |
+| B. Deepgram live stream with voice numbers (WebSocket for the whole visit), the doctor marks «это я» once, the page shows the guessed speaker and the doctor corrects | no (cloud) | rewrite of the live path from per-phrase requests to one stream per visit; new tests | short answers and similar voices mislabelled; audio still goes to the US |
+| C. Whole visit re-labelled at the end | no (cloud) | keeping the visit's audio in memory until the end | holds audio longer (against the current "no audio kept" rule); labels arrive only after the visit |
+| D. Two microphones (doctor's headset + room microphone), the louder channel decides | yes | a headset per doctor; a small change in the page | needs hardware; a loud patient near the headset |
+
+**Recommendation:** keep A as it is now (it is safe and already built), do **not** switch on `diarize` in the current per-phrase path, and do not build C. If automatic labels are wanted, the next test should be **D** (local, does not depend on the cloud or on voices differing) as soon as a headset is available, and **B** only after the legal answer on sending audio abroad. Either must be judged on real two-person recordings (step 2.2), with the automatic label shown as a suggestion the doctor can see and change, never trusted silently.
+
+### 12.1 Built: doctor and patient by voice through a Deepgram live stream (2026-11-30)
+
+**Owner's decision (2026-11-30): use Deepgram to tell the speakers apart.** Deepgram has no doctor/patient roles (its documentation and a web search found only numbered voices: speaker 0, 1, …), so the roles are assigned on our side.
+
+**How it works** (on only with `ASR_ENGINE=deepgram`, `DEEPGRAM_ACK_CLOUD=1` and `DEEPGRAM_SPEAKERS=1`; without the last flag recording works as before):
+- The page still cuts speech at pauses and sends phrase by phrase. The server keeps **one Deepgram live stream per visit** (`wss://…/v1/listen`, `diarize=true`, `mip_opt_out=true`; key in the WebSocket subprotocol, not in the address), so voice numbers stay the same for the whole visit. After each phrase it sends one second of silence so Deepgram closes the phrase; words are matched to phrases by their timestamps. The stream closes after 2 minutes without audio; at most 50 streams at once. Audio is not stored.
+- A voice heard for the first time takes the role selected on the switch at that moment; after that it is recognised by voice and the switch is ignored for it. The voice→role map lives only in server memory (a restart or a broken stream starts a new map).
+- A phrase with two voices is split into two lines («Аллергия есть? — Нет.»). One stray word at the start of a phrase with another voice is joined to the rest (boundary error seen in the test).
+- Each line shows «г1 ⇄» (amber when the voice is new); one click swaps that voice's role on all its lines and its next phrases. Every changed line is written to the transcript edit history (`visit.line.speaker`), the swap to the audit log as `visit.voice` (voice number and count, no text).
+
+**Check against Deepgram** (`npm run asr:voices`, the same three fictional conversations, phrase by phrase like the page, switch set correctly the first time each voice speaks; sent with the owner's OK):
+
+| Conversation | Lines with the right role | Corrections needed |
+|---|---|---|
+| Demo visit (16 lines) | 15 → **16** with the start-word rule | 0 |
+| Patient speaks first (10) | 9 → **10** with the start-word rule | 0 |
+| Follow-up, many one-word answers (16) | 15 of 16 right; «Семь и две.» came back **empty** | 0 |
+
+The two wrong lines before the rule were both a first word credited to the previous voice («Да.» before «На пенициллин.», «Проходите.»); the rule was written after seeing them, so these two numbers are not an independent test. Bugs found and fixed on the way: Deepgram's `from_finalize` marker arrives in the middle of a phrase (cannot be used to end it), and without trailing silence its answers lagged one phrase behind.
+
+**Limits.** Two very different synthetic voices, no overlap, quiet room: an easy case. Deepgram works through the queued audio at about real-time speed, so a phrase appears roughly its own length after it is sent (the per-phrase engine took about 0.1× the length). A short phrase can come back empty (one of 42 here). The whole stream goes to Deepgram in the US: fictional data only until the lawyer answers. Must be re-checked on real two-person recordings (step 2.2) before anyone relies on it.
+
+### 12.2 No buttons: who is the doctor is decided from the words (2026-11-30)
+
+**Owner's request: press record, nothing else.** The switch is gone in voice mode. Deepgram still only numbers the voices; which voice is the doctor is now decided on our server from what each voice says (`server/voices.ts`, `roleScore` and `observe`; nothing extra is sent anywhere):
+- doctor-like: questions and requests during an exam («жалуетесь», «беспокоит», «присаживайтесь», «откройте»), prescribing and paperwork («назначаю», «добавим», «оформляю», «направляю»), formal «вы» and «-ете/-ите» verbs, a dose with a schedule («по 500 мг 3 раза в день»);
+- patient-like: speaking about oneself («у меня», «мне», «болит», «кашляю»), «доктор», «спасибо», «у ребёнка».
+Each voice collects a running score. With no evidence the first voice is the doctor; another voice takes over only when it leads by at least 2 points (so roles do not flip back and forth). When roles change, all earlier lines of those voices are rewritten at once, recorded in the edit history with the actor «auto». The «⇄» button is still there: one click sets the roles by hand (one doctor, so the other voice swaps too) and switches the automatic choice off for that visit.
+
+**Check (offline, on the three Deepgram live-stream results from 12.1, nothing re-sent):** demo visit 16 of 16 lines right as they appeared; patient speaks first 9 of 10 as they appeared (the first line is shown as the doctor until the doctor speaks) and 10 of 10 after the automatic relabel; follow-up 15 of 15. **These word lists were written while looking at these same three conversations**, so this is not an independent test; Deepgram also drops question marks, so the rules do not rely on them. Weak spots: a visit where the patient mostly asks questions, a relative speaking for the patient, a doctor who says little until the end. To be judged on real recordings (step 2.2).
