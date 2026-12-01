@@ -35,7 +35,8 @@ export function passwordProblem(next: string, current: string, username: string)
   if (next.length > 256) return "Пароль слишком длинный";
   if (next === current) return "Новый пароль должен отличаться от прежнего";
   if (next.toLowerCase().includes(username.toLowerCase())) return "Пароль не должен содержать имя пользователя";
-  if (/^(.)\1+$/.test(next)) return "Пароль слишком простой";
+  // Semgrep regex_dos: якорный шаблон, линейное время; длина пароля ограничена 256 символами.
+  if (/^(.)\1+$/.test(next)) return "Пароль слишком простой"; // nosemgrep
   return null;
 }
 

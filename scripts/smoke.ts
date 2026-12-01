@@ -14,7 +14,8 @@ const out: string[] = [];
 
 const login = async (u: string) => {
   const c = cred(u);
-  const r = await fetch(base + "/api/login", {
+  // Semgrep insecure-request: проверочный скрипт для сервера разработки на 127.0.0.1.
+  const r = await fetch(base + "/api/login", { // nosemgrep
     method: "POST",
     headers: h,
     body: JSON.stringify({ username: u, password: c.password, code: totpAt(c.secret, Date.now()) }),
@@ -51,6 +52,7 @@ out.push(`another doctor reads this visit (expect 404): ${await (async () => {
 })()}`);
 
 const auditor = await login("auditor1");
-const v = await fetch(base + "/api/audit/verify", { headers: { Cookie: auditor.cookie } });
+// Semgrep insecure-request: проверочный скрипт для сервера разработки на 127.0.0.1.
+const v = await fetch(base + "/api/audit/verify", { headers: { Cookie: auditor.cookie } }); // nosemgrep
 out.push(`auditor verifies audit log: ${v.status} ${await v.text()}`);
 console.log(out.join("\n"));

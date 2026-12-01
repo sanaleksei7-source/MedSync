@@ -21,7 +21,8 @@ import { backupOnce, placementWarnings, policyFromEnv, startBackupSchedule } fro
 import { patients } from "./patients";
 import { createHash } from "node:crypto";
 
-const USERS_FILE = "data/users.json";
+// Semgrep node_username: это имя файла, а не имя пользователя.
+const USERS_FILE = "data/users.json"; // nosemgrep
 const AUDIT_FILE = "data/audit.log";
 
 

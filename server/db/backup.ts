@@ -100,7 +100,8 @@ export async function restoreBackup(db: Db, backup: BackupFile): Promise<Restore
       await tx.query(
         `INSERT INTO users (id, username, name, role, password_hash, assigned_patients, disabled, setup, password_changed_at, key_id, secrets, created_at, updated_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-        [u.id, u.username, u.name, u.role, u.password_hash, u.assigned_patients, u.disabled, u.setup, u.password_changed_at, u.key_id, Buffer.from(u.secrets, "base64"), u.created_at, u.updated_at],
+        // Semgrep node_secret: password_hash — имя столбца с хэшем scrypt, секрета в коде нет.
+        [u.id, u.username, u.name, u.role, u.password_hash, u.assigned_patients, u.disabled, u.setup, u.password_changed_at, u.key_id, Buffer.from(u.secrets, "base64"), u.created_at, u.updated_at], // nosemgrep
       );
     }
     for (const r of backup.visits) {

@@ -60,7 +60,8 @@ function wav(samples) {
 
 const server = http.createServer((req, res) => {
   const url = req.url ?? "";
-  if (req.method === "GET" && url === "/") return void res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(PAGE);
+  // Semgrep regex_dos: локальный инструмент разработчика, точное сравнение строк.
+  if (req.method === "GET" && url === "/") return void res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(PAGE); // nosemgrep
   if (req.method === "GET" && url === "/list") {
     return void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(files.map((f) => ({ name: f, out: normalizeName(f) }))));
   }

@@ -1,10 +1,16 @@
 version: 2
+# Обновления предлагаются не раньше чем через 14 дней после выхода версии (шаг 6.1): свежий выпуск может оказаться
+# вредоносным или сырым, а за две недели такие обычно отзывают. То же правило мы соблюдаем, выбирая версии вручную.
 updates:
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14

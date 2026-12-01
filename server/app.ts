@@ -158,7 +158,8 @@ export function createHandler(deps: Deps) {
     const ip = clientIp(req, deps.trustProxy === true);
     const ipT = ipTag(ip, ipKey);
     await auditQueue;
-    const url = (req.url ?? "").split("?")[0];
+    // Semgrep regex_dos: все проверки адреса ниже — якорные линейные шаблоны без вложенных повторов.
+    const url = (req.url ?? "").split("?")[0]; // nosemgrep
     const host = req.headers.host;
     if (!(deps.allowedHosts ? deps.allowedHosts.includes(host ?? "") : hostAllowed(host))) return send(res, 403, { error: "Forbidden" });
 
@@ -179,7 +180,8 @@ export function createHandler(deps: Deps) {
     if (!originAllowed(origin, [...deps.allowedOrigins, ...appOrigins])) return send(res, 403, { error: "Forbidden" });
     if (fromApp) {
       // CORS только для перечисленных приложений и без credentials: cookie с них не принимаются.
-      res.setHeader("Access-Control-Allow-Origin", origin);
+      // Semgrep cors-misconfiguration: origin попадает сюда, только если он в фиксированном списке appOrigins (fromApp).
+      res.setHeader("Access-Control-Allow-Origin", origin); // nosemgrep
       res.setHeader("Vary", "Origin");
       res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, X-Sample-Rate, X-Speaker");
       res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");

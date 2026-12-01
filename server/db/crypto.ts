@@ -41,7 +41,8 @@ export function decrypt(ring: Keyring, keyId: string, blob: Uint8Array, aad: str
   if (!key) throw new Error(`Нет ключа ${keyId} для расшифровки`);
   const b = Buffer.from(blob);
   if (b.length < 12 + 16) throw new Error("Повреждённые данные");
-  const d = createDecipheriv("aes-256-gcm", key, b.subarray(0, 12));
+  // Длина тега задана явно (16 байт): укороченный тег, который легче подделать, не будет принят (шаг 6.1, Semgrep).
+  const d = createDecipheriv("aes-256-gcm", key, b.subarray(0, 12), { authTagLength: 16 });
   d.setAAD(Buffer.from(`${aad}|${keyId}`));
   d.setAuthTag(b.subarray(b.length - 16));
   try {

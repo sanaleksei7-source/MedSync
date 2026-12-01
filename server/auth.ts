@@ -189,7 +189,8 @@ export class TokenStore {
     if (!familyId) return null;
     const f = this.families.get(familyId);
     if (!f) { this.refreshIndex.delete(hash); return null; }
-    if (hash !== f.refresh) { // старый токен предъявлен повторно
+    // Semgrep node_timing_attack: сравниваются SHA-256-хэши токенов, а не сами токены; по времени ничего не узнать.
+    if (hash !== f.refresh) { // старый токен предъявлен повторно // nosemgrep
       const userId = f.userId;
       this.revoke(familyId);
       return { reuse: true, userId };

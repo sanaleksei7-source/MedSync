@@ -10,7 +10,8 @@ const t: [string, boolean][] = [];
 const check = (n: string, ok: boolean) => t.push([n, ok]);
 const root = mkdtempSync(join(tmpdir(), "medsync-static-"));
 const outside = mkdtempSync(join(tmpdir(), "medsync-outside-"));
-writeFileSync(join(outside, "secret.txt"), "SECRET");
+// Semgrep node_secret: проверочный файл вне папки приложения, не настоящий секрет.
+writeFileSync(join(outside, "secret.txt"), "SECRET"); // nosemgrep
 mkdirSync(join(root, "assets"));
 writeFileSync(join(root, "index.html"), "<!doctype html><title>MedSync</title>");
 writeFileSync(join(root, "assets", "app-abc123.js"), "console.log(1)");
