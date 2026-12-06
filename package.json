@@ -36,6 +36,7 @@
     "asr:dialogues": "tsx scripts/diarize-dialogues.ts",
     "asr:diarize": "tsx --env-file-if-exists=.env scripts/asr-diarize.ts",
     "asr:voices": "tsx --env-file-if-exists=.env scripts/asr-voices-live.ts",
+    "asr:threshold": "tsx scripts/asr-threshold.ts",
     "formulary": "tsx scripts/formulary.ts"
   },
   "dependencies": {

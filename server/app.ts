@@ -291,7 +291,7 @@ export function createHandler(deps: Deps) {
       return send(res, 200, { ok: true }, { "Set-Cookie": `${COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${deps.secureCookie ? "; Secure" : ""}` });
     }
 
-    if (req.method === "GET" && url === "/api/me") return send(res, 200, { id: user.id, name: user.name, role: user.role, setup: user.setup ?? null, asr: deps.asr ? (deps.asr.kind ?? "local") : null, speakers: voiceSessions ? "voice" : "manual", clinic: deps.clinic ?? { name: "Клиника (демо)" } });
+    if (req.method === "GET" && url === "/api/me") return send(res, 200, { id: user.id, name: user.name, role: user.role, setup: user.setup ?? null, asr: deps.asr ? (deps.asr.kind ?? "local") : null, uncertainBelow: deps.asr?.uncertainBelow ?? 0.7, speakers: voiceSessions ? "voice" : "manual", clinic: deps.clinic ?? { name: "Клиника (демо)" } });
 
     // ---- учётная запись: смена пароля, второй фактор, экстренный доступ, управление пользователями ----
     const readBody = async (): Promise<Record<string, unknown> | null> => {

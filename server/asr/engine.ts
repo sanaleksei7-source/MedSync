@@ -1,3 +1,5 @@
+import { defaultKeyterms } from "./keyterms";
+
 // Распознавание речи на оборудовании клиники. Аудио уходит только в локальный сервис
 // (например whisper.cpp server) и нигде не сохраняется: ни на диск, ни в журнал.
 
@@ -29,6 +31,8 @@ export interface AsrEngine {
   readonly name: string;
   /** Без значения считается local. От этого зависит предупреждение на странице записи. */
   readonly kind?: AsrKind;
+  /** Ниже этой уверенности слово подсвечивается жёлтым. У каждого сервиса своя шкала, поэтому порог свой (раздел 13). */
+  readonly uncertainBelow?: number;
   /** PCM 16 кГц, моно, Int16. Возвращает текст сегмента и, если сервис умеет, уверенность по словам. */
   transcribe(pcm: Int16Array): Promise<AsrResult>;
   /**
@@ -231,6 +235,8 @@ export interface DeepgramOptions {
   stream?: boolean;
   /** Для тестов: подставной WebSocket. */
   wsFactory?: WsFactory;
+  /** Ключевые слова (keyterm prompting, только Nova-3): препараты и врачебные термины, которые распознавание предпочитает. */
+  keyterms?: string[];
   /** Для тестов: подставной fetch. */
   fetchFn?: typeof fetch;
 }
@@ -244,6 +250,9 @@ export interface DeepgramOptions {
 export class DeepgramEngine implements AsrEngine {
   readonly name = "deepgram";
   readonly kind = "cloud" as const;
+  // Deepgram почти всегда уверен, даже в ошибках: при 0.7 ловилось 3–6 % ошибок, при 0.95 — 28–38 % при 4–6 % ложных тревог
+  // (проверка 2026-12-06, docs/ASR_DESIGN.md раздел 13).
+  readonly uncertainBelow = 0.95;
   private base: string;
   private model: string;
   private language: string;
@@ -251,6 +260,7 @@ export class DeepgramEngine implements AsrEngine {
   private diarize: boolean;
   private fetchFn: typeof fetch;
   private wsFactory?: WsFactory;
+  private keyterms: string[];
   readonly openStream?: () => AsrStream;
   constructor(private apiKey: string, opts: DeepgramOptions = {}) {
     if (!apiKey.trim()) throw new Error("Не задан DEEPGRAM_API_KEY");
@@ -265,10 +275,14 @@ export class DeepgramEngine implements AsrEngine {
     this.diarize = opts.diarize === true;
     this.fetchFn = opts.fetchFn ?? fetch;
     this.wsFactory = opts.wsFactory;
+    // Ключевые слова уходят параметрами адреса: проверяем, чтобы туда не попало ничего, кроме слов (и не больше 100).
+    this.keyterms = opts.keyterms ?? [];
+    if (this.keyterms.length > 100 || this.keyterms.some((k) => !/^[\p{L}\d][\p{L}\d .-]{0,49}$/u.test(k))) throw new Error("Некорректные ключевые слова (DEEPGRAM_KEYTERMS)");
     if (opts.stream) this.openStream = () => this.newStream();
   }
   async transcribe(pcm: Int16Array): Promise<AsrResult> {
     const q = new URLSearchParams({ model: this.model, language: this.language, punctuate: "true", smart_format: "true", mip_opt_out: "true", ...(this.diarize ? { diarize: "true" } : {}) });
+    for (const k of this.keyterms) q.append("keyterm", k);
     const r = await this.fetchFn(`${this.base}/v1/listen?${q}`, {
       method: "POST",
       headers: { Authorization: `Token ${this.apiKey}`, "Content-Type": "audio/wav" },
@@ -290,6 +304,7 @@ export class DeepgramEngine implements AsrEngine {
       model: this.model, language: this.language, encoding: "linear16", sample_rate: String(SAMPLE_RATE), channels: "1",
       diarize: "true", punctuate: "true", smart_format: "true", interim_results: "false", mip_opt_out: "true",
     });
+    for (const k of this.keyterms) q.append("keyterm", k);
     const factory = this.wsFactory ?? ((url: string, protocols: string[]) => new WebSocket(url, protocols) as unknown as WsLike);
     return new DeepgramStream(`${this.base.replace(/^https:/, "wss:")}/v1/listen?${q}`, this.apiKey, factory, Math.min(this.timeoutMs, 20_000));
   }
@@ -424,7 +439,9 @@ export function engineFromEnv(env: NodeJS.ProcessEnv): AsrEngine | null {
     if (env.PUBLIC_ORIGIN && env.DEEPGRAM_ALLOW_PRODUCTION !== "1")
       throw new Error("Deepgram не включается на сервере, открытом в интернет (PUBLIC_ORIGIN), пока нет юридического разрешения. Если оно есть: DEEPGRAM_ALLOW_PRODUCTION=1");
     // DEEPGRAM_SPEAKERS=1: один поток на приём, врач и пациент определяются по голосу (шаг 2.6)
-    return new DeepgramEngine(env.DEEPGRAM_API_KEY ?? "", { model: env.DEEPGRAM_MODEL, language: env.DEEPGRAM_LANGUAGE, region: env.DEEPGRAM_REGION, stream: env.DEEPGRAM_SPEAKERS === "1" });
+    return new DeepgramEngine(env.DEEPGRAM_API_KEY ?? "", { model: env.DEEPGRAM_MODEL, language: env.DEEPGRAM_LANGUAGE, region: env.DEEPGRAM_REGION, stream: env.DEEPGRAM_SPEAKERS === "1",
+      // DEEPGRAM_KEYTERMS=1: подсказать распознаванию препараты формуляра и врачебные слова (раздел 13)
+      ...(env.DEEPGRAM_KEYTERMS === "1" ? { keyterms: defaultKeyterms() } : {}) });
   }
   if (env.ASR_URL) return new HttpWhisperEngine(env.ASR_URL, env.ASR_ALLOW_REMOTE === "1", env.ASR_CONFIDENCE !== "0");
   return null;

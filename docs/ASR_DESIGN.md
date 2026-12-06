@@ -341,3 +341,30 @@ The two wrong lines before the rule were both a first word credited to the previ
 Each voice collects a running score. With no evidence the first voice is the doctor; another voice takes over only when it leads by at least 2 points (so roles do not flip back and forth). When roles change, all earlier lines of those voices are rewritten at once, recorded in the edit history with the actor «auto». The «⇄» button is still there: one click sets the roles by hand (one doctor, so the other voice swaps too) and switches the automatic choice off for that visit.
 
 **Check (offline, on the three Deepgram live-stream results from 12.1, nothing re-sent):** demo visit 16 of 16 lines right as they appeared; patient speaks first 9 of 10 as they appeared (the first line is shown as the doctor until the doctor speaks) and 10 of 10 after the automatic relabel; follow-up 15 of 15. **These word lists were written while looking at these same three conversations**, so this is not an independent test; Deepgram also drops question marks, so the rules do not rely on them. Weak spots: a visit where the patient mostly asks questions, a relative speaking for the patient, a doctor who says little until the end. To be judged on real recordings (step 2.2).
+
+## 13. Key terms and the highlight threshold for Deepgram (2026-12-06)
+
+**Key terms.** Deepgram Nova-3 accepts a list of words to prefer ("keyterm prompting", up to about 100 words; Deepgram says it works in all its languages, Russian included). With `DEEPGRAM_KEYTERMS=1` the server sends 59 terms: the formulary's drug names and clinical words (`server/asr/keyterms.ts`). Terms are checked (letters, digits, spaces; at most 100) because they go into the request address; no patient data.
+
+**Measured** (same settings, `nova-3`, `ru`; the owner's 11 fictional recordings and the 3 synthetic conversations from section 12; sent with the owner's OK):
+
+| | Without key terms | With key terms |
+|---|---|---|
+| Owner's recordings: word errors | 9.6 % | **7.0 %** |
+| Owner's recordings: drug names right | 7 of 10 | **9 of 10** |
+| Owner's recordings: numbers kept | 90.9 % | 90.9 % |
+| Test conversations: word errors | 15.7 % | **13.7 %** |
+| Test conversations: drug names right | 8 of 9 | 8 of 9 |
+| Lost «не / нет» | 0 | 0 |
+
+Fixed by key terms: фурацилина, ибупрофен, гиперемирован, пальпируются, Амлодипин. **One change for the worse in kind:** «Омепразол» came out as «амипразол» without the list and as «амброзол» with it, pulled towards амброксол, another drug on the list. Our drug suggestions still point to омепразол in both cases, but key terms make a wrong-yet-real drug name more likely; this is why the formulary picker (step 2.5) and the doctor's check stay mandatory. The word lists were partly chosen from words these recordings got wrong, so the gain on them is optimistic. The same run without key terms gave 7 of 10 drug names, where the run of 2026-11-30 gave 8 of 10: Deepgram's output varies a little from run to run.
+
+**Highlight threshold.** Deepgram is confident even when wrong: on 414 words (both sets), the old threshold 0.7, chosen for whisper, highlighted only 3–6 % of the wrong words. Thresholds (`npm run asr:threshold -- <eval json>`, from saved confidences, nothing re-sent):
+
+| Threshold | Wrong words highlighted | Correct words highlighted |
+|---|---|---|
+| 0.7 | 3–6 % | 1 % |
+| 0.9 | 22–26 % | 3–4 % |
+| **0.95** | **28–38 %** | **4–6 %** |
+
+The page now takes the threshold from the server (`uncertainBelow` in `/api/me`): 0.95 for Deepgram, 0.7 for the local model. "Wrong" here means "not in the reference", which also counts harmless format differences («150» for «сто пятьдесят»), so the true catch rate is somewhat higher. Even so, **with Deepgram the yellow highlight catches well under half of the mistakes**: it is a hint, not a safety net, and the page already tells the doctor to read every line.

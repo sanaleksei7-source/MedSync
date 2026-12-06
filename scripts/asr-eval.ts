@@ -23,14 +23,16 @@ const CHUNK = 25 * SAMPLE_RATE;
 async function transcribeFile(path: string) {
   const pcm = wavToPcm(readFileSync(path));
   const started = Date.now();
-  const parts: { text: string }[] = [];
-  for (let i = 0; i < pcm.length; i += CHUNK) parts.push(await engine.transcribe(pcm.subarray(i, i + CHUNK)));
+  const parts: { text: string; words?: { w: string; p: number }[] }[] = [];
+  for (let i = 0; i < pcm.length; i += CHUNK) parts.push(await engine!.transcribe(pcm.subarray(i, i + CHUNK))); // engine задан: без него скрипт вышел выше
   const seconds = pcm.length / SAMPLE_RATE;
-  return { text: parts.map((x) => x.text).join(" "), seconds, rtf: (Date.now() - started) / 1000 / seconds };
+  return { text: parts.map((x) => x.text).join(" "), words: parts.flatMap((x) => x.words ?? []).map(({ w, p }) => ({ w, p })), seconds, rtf: (Date.now() - started) / 1000 / seconds };
 }
 
 const files = readdirSync(dir).filter((f) => f.endsWith(".wav")).sort();
 const rows: Record<string, number | string>[] = [];
+// Слова с уверенностью модели — чтобы потом подобрать порог жёлтой подсветки без повторной отправки звука (scripts/asr-threshold.ts).
+const words: Record<string, { ref: string; text: string; words: { w: string; p: number }[] }> = {};
 const sum = { wer: 0, cer: 0, termF: 0, termT: 0, numF: 0, numT: 0, neg: 0, secs: 0, rtf: 0, n: 0 };
 let silenceWords = 0, silenceSecs = 0, silenceDropped = 0;
 
@@ -53,6 +55,7 @@ for (const f of files) {
   console.log(`  ${f}
     эталон: «${ref.trim()}»
     модель: «${r.text.trim()}»`);
+  words[f] = { ref, text: r.text, words: r.words };
   const tr = termRecall(ref, r.text, DRUG_LEXICON);
   const nr = numberRecall(ref, r.text);
   const ng = negationDiff(ref, r.text);
@@ -79,4 +82,4 @@ const summary = {
   silenceFilesTotal: files.filter((f) => f.startsWith("silence")).length,
 };
 console.log(summary);
-if (process.argv[3]) writeFileSync(process.argv[3], JSON.stringify({ summary, rows }, null, 2));
+if (process.argv[3]) writeFileSync(process.argv[3], JSON.stringify({ engine: engine.name, keyterms: process.env.DEEPGRAM_KEYTERMS === "1", summary, rows, words }, null, 2));

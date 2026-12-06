@@ -176,6 +176,7 @@ const login = await fetch(base + "/api/login", { method: "POST", headers: { "Con
 const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0];
 const me = await (await fetch(base + "/api/me", { headers: { Cookie: cookie } })).json();
 check("/api/me tells the page that speakers come from the voice", me.speakers === "voice");
+check("/api/me gives the highlight threshold (default 0.7 when the engine has none)", me.uncertainBelow === 0.7);
 const visit = (await post("/api/visits", { patientId: "p1", docType: "osmotr" }, cookie)).body;
 const words = (list: [string, number][]): AsrResult => ({ text: list.map((x) => x[0]).join(" "), words: list.map(([w, s], i) => ({ w, p: 0.9, s, t: i })) });
 

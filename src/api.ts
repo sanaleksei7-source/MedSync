@@ -118,6 +118,8 @@ export interface Me {
   asr?: "local" | "cloud" | "test" | null;
   /** Кто говорит: manual — переключатель врача; voice — по голосу (поток Deepgram, шаг 2.6), переключатель задаёт роль нового голоса. */
   speakers?: "voice" | "manual";
+  /** Порог жёлтой подсветки для текущего сервиса распознавания. */
+  uncertainBelow?: number;
   /** Реквизиты клиники для печатных документов. */
   clinic?: { name: string; address?: string; phone?: string };
 }

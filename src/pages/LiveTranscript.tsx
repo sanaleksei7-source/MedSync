@@ -13,7 +13,9 @@ import { isTypingTarget, liveShortcut } from "../ui/shortcuts";
 import { Kbd, ShortcutHelp } from "../ui/KeyHelp";
 
 /** Слова, в которых модель сомневается (уверенность ниже порога), подсвечиваются. Порог выбран по малой выборке и требует перепроверки. */
-const UNCERTAIN_BELOW = 0.7; // на 11 записях: при 0.5 ловится 49 % ошибок (7 % ложных тревог), при 0.7 — 76 % (20 %)
+// Порог по умолчанию — для локальной модели (whisper): на 11 записях при 0.7 ловилось 76 % ошибок (20 % ложных тревог).
+// У Deepgram своя шкала: сервер присылает свой порог в /api/me (uncertainBelow, раздел 13 docs/ASR_DESIGN.md).
+const UNCERTAIN_BELOW_DEFAULT = 0.7;
 
 interface Row {
   id: number; // номер реплики на сервере; у ещё не распознанной — временный отрицательный
@@ -68,8 +70,9 @@ export default function LiveTranscript({
   // Куда уходит звук: от этого зависит предупреждение. Пока не знаем — показываем строгий вариант.
   const [asrKind, setAsrKind] = useState<Me["asr"] | undefined>(undefined);
   const [byVoice, setByVoice] = useState(false);
+  const [uncertainBelow, setUncertainBelow] = useState(UNCERTAIN_BELOW_DEFAULT);
   useEffect(() => {
-    api<Me>("GET", "/api/me").then((m) => { setAsrKind(m.asr ?? null); setByVoice(m.speakers === "voice"); }, () => undefined);
+    api<Me>("GET", "/api/me").then((m) => { setAsrKind(m.asr ?? null); setByVoice(m.speakers === "voice"); if (typeof m.uncertainBelow === "number") setUncertainBelow(m.uncertainBelow); }, () => undefined);
   }, []);
 
   // Пока идёт запись, приложение не выходит само при бездействии: врач говорит с пациентом, а не нажимает кнопки.
@@ -464,8 +467,8 @@ export default function LiveTranscript({
                           {r.words.map((w, i) => (
                             <span
                               key={i}
-                              title={w.p < UNCERTAIN_BELOW ? `Модель не уверена (${Math.round(w.p * 100)} %)` : /\d/.test(w.w) ? "Число: проверьте" : undefined}
-                              className={w.p < UNCERTAIN_BELOW ? "rounded bg-yellow-200 px-0.5" : /\d/.test(w.w) ? "border-b-2 border-sky-400" : ""}
+                              title={w.p < uncertainBelow ? `Модель не уверена (${Math.round(w.p * 100)} %)` : /\d/.test(w.w) ? "Число: проверьте" : undefined}
+                              className={w.p < uncertainBelow ? "rounded bg-yellow-200 px-0.5" : /\d/.test(w.w) ? "border-b-2 border-sky-400" : ""}
                             >
                               {w.w}{" "}
                             </span>
