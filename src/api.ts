@@ -117,9 +117,11 @@ export interface Me {
   /** Куда уходит звук при живой записи: на компьютер клиники, в облако, или никуда (заглушка). null — распознавание не настроено. */
   asr?: "local" | "cloud" | "test" | null;
   /** Кто говорит: manual — переключатель врача; voice — по голосу (поток Deepgram, шаг 2.6), переключатель задаёт роль нового голоса. */
-  speakers?: "voice" | "manual";
+  speakers?: "voice" | "words" | "manual";
   /** Порог жёлтой подсветки для текущего сервиса распознавания. */
   uncertainBelow?: number;
+  /** Сервер сохраняет звук фраз для проверки (ASR_CAPTURE_DIR) — страница показывает предупреждение. */
+  captureAudio?: boolean;
   /** Реквизиты клиники для печатных документов. */
   clinic?: { name: string; address?: string; phone?: string };
 }

@@ -5,6 +5,10 @@ import { createHandler, type UserRecord } from "./app";
 import { LoginThrottle, SessionStore, TokenStore, hashPassword, newTotpSecret, totpAt } from "./auth";
 import { DemoSigner } from "./signer";
 import { DeepgramEngine, type AsrResult, type AsrStream, type AsrWord, type WsLike } from "./asr/engine";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FileCapture, captureFromEnv, type CaptureMeta } from "./asr/capture";
 import { SWITCH_MARGIN, VoiceSessions, linesToRelabel, newVoiceSession, observe, roleScore, splitByVoice } from "./voices";
 
 let bad = 0;
@@ -141,6 +145,24 @@ check("split by voice: words without a voice stay with the previous run", splitB
   check("after closing, a new stream starts with an empty voice map", again !== s1 && again.roles.size === 0 && opened === 3);
 }
 
+// ---- проверочная запись звука (ASR_CAPTURE_DIR) ----
+{
+  const refused = (env: NodeJS.ProcessEnv) => { try { captureFromEnv(env, "C:/proj/medsync"); return false; } catch { return true; } };
+  check("capture is off unless ASR_CAPTURE_DIR is set", captureFromEnv({}) === null);
+  check("capture is refused on an internet-facing server, in OneDrive, inside the project, or with a relative path",
+    refused({ ASR_CAPTURE_DIR: "C:/medsync-captures", PUBLIC_ORIGIN: "https://x.example" }) && refused({ ASR_CAPTURE_DIR: "C:/Users/u/OneDrive/caps" })
+    && refused({ ASR_CAPTURE_DIR: "C:/proj/medsync/caps" }) && refused({ ASR_CAPTURE_DIR: "caps" }));
+  const dir = mkdtempSync(join(tmpdir(), "medsync-capture-"));
+  const fc = new FileCapture(dir);
+  fc.save("a".repeat(32), pcm, { selected: "Врач", status: 200, lines: [{ speaker: "Врач", text: "Добрый день", voice: 0 }] }, "2026-12-06T00:00:00.000Z");
+  fc.save("../evil", pcm, { selected: "Врач", status: 200 }, "x");
+  const files = readdirSync(dir).sort();
+  const meta = JSON.parse(readFileSync(join(dir, "a".repeat(32) + ".jsonl"), "utf-8").trim());
+  check("capture writes one WAV per phrase and a log line with what came out; odd visit ids are ignored",
+    files.join() === `${"a".repeat(32)}-001.wav,${"a".repeat(32)}.jsonl` && meta.n === 1 && meta.lines[0].voice === 0 && meta.seconds === 1);
+  rmSync(dir, { recursive: true, force: true });
+}
+
 // ---- маршруты через весь сервер ----
 const secret = newTotpSecret();
 const pw = "test-password-123";
@@ -157,7 +179,9 @@ const fakeEngine = {
 const server = http.createServer();
 await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
 const port = (server.address() as AddressInfo).port;
+const captured: { visit: string; meta: CaptureMeta }[] = [];
 const handler = createHandler({
+  capture: { dir: "test", save: (visit, _pcm, meta) => { captured.push({ visit, meta }); } },
   users, asr: fakeEngine, ipLimitPerMinute: 100_000, loginLimitPerMinute: 1000, sessions: new SessionStore(), tokens: new TokenStore(),
   throttle: new LoginThrottle(5, 60_000), signer: new DemoSigner("k"), audit: [], persistAudit: async () => undefined, persistUser: async () => undefined,
   extract: async () => [], allowedOrigins: ["http://localhost:5173"], allowedHosts: [`127.0.0.1:${port}`], secureCookie: false, dummyHash: hash,
@@ -205,6 +229,10 @@ check("after a manual correction the roles stay as the doctor set them", a4.body
 answers.push({ text: "Без номеров голоса" });
 const a5 = await audio(`/api/visits/${visit.id}/asr`, "patient", cookie);
 check("no voice numbers → one line with the switch's role", a5.body.lines.length === 1 && a5.body.lines[0].line.speaker === "Пациент" && a5.body.lines[0].voice === undefined);
+check("the page is told how many voices were heard", a5.body.voicesHeard === 2 && a1.body.voicesHeard === 1);
+check("with capture on, every phrase is captured with what came out of it", captured.filter((c) => c.visit === visit.id).length === 5 && captured[0].meta.lines?.[0].speaker === "Врач" && captured[0].meta.selected === "Врач");
+check("/api/me tells the page that audio is being captured", me.captureAudio === true);
+
 check("one stream for the whole visit", streamsOpened === 1);
 check("bad voice requests are refused", (await post(`/api/visits/${visit.id}/voices`, { voice: 7, role: "patient" }, cookie)).status === 400 && (await post(`/api/visits/${visit.id}/voices`, { voice: 0, role: "nurse" }, cookie)).status === 400);
 const other = (await post("/api/visits", { patientId: "p2", docType: "osmotr" }, cookie)).body;
@@ -213,6 +241,20 @@ answers.push(words([["Добрый", 0], ["день.", 0]]));
 await audio(`/api/visits/${other.id}/asr`, "patient", cookie);
 check("each visit has its own stream and its own voice map", streamsOpened === 2 && (await post(`/api/visits/${other.id}/voices`, { voice: 0, role: "patient" }, cookie)).body.lines[0].speaker === "Пациент");
 
+// один голос, а врач поправил одну строку: автоматика её больше не переписывает
+{
+  const v3 = (await post("/api/visits", { patientId: "p2", docType: "osmotr" }, cookie)).body;
+  answers.push(words([["Здравствуйте.", 0]]));
+  const l1 = (await audio(`/api/visits/${v3.id}/asr`, "doctor", cookie)).body.lines[0].line;
+  await post(`/api/visits/${v3.id}/lines`, { ops: [{ op: "speaker", id: l1.id, speaker: "Пациент" }] }, cookie);
+  answers.push(words([["Проходите,", 1], ["присаживайтесь.", 1], ["Что", 1], ["беспокоит?", 1], ["Давайте", 1], ["посмотрим.", 1]]));
+  await audio(`/api/visits/${v3.id}/asr`, "doctor", cookie);
+  answers.push(words("Назначаю вам амоксициллин по 500 мг 3 раза в день, оформляю больничный, приходите через неделю, давайте.".split(" ").map((w) => [w, 0] as [string, number])));
+  const back = (await audio(`/api/visits/${v3.id}/asr`, "doctor", cookie)).body;
+  const view3 = await (await fetch(`${base}/api/visits/${v3.id}`, { headers: { Cookie: cookie } })).json();
+  check("a line the doctor fixed by hand keeps its role when the voice's role changes later",
+    back.relabeled.length >= 1 && view3.lines[0].speaker === "Пациент" && view3.lines[2].speaker === "Врач" && !back.relabeled.some((x: { id: number }) => x.id === l1.id));
+}
 // Закрываем соединения и ждём сервер: process.exit() во время закрытия роняет libuv на Windows.
 server.closeAllConnections();
 await new Promise<void>((r) => server.close(() => r()));

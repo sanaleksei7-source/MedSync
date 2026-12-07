@@ -7,9 +7,10 @@ import { createHandler, type UserRecord } from "./app";
 import { LoginThrottle, SessionStore, TokenStore, hashPassword } from "./auth";
 import { parseLines, verifyChain } from "./audit";
 import { DEFAULT_ORIGINS } from "./guards";
-import { extractDraft } from "./llm";
+import { assignRoles, extractDraft } from "./llm";
 import { DemoSigner } from "./signer";
 import { engineFromEnv } from "./asr/engine";
+import { captureFromEnv } from "./asr/capture";
 import { parseKeyring } from "./db/crypto";
 import { openFromEnv } from "./db/db";
 import { migrate } from "./db/migrate";
@@ -30,6 +31,8 @@ const AUDIT_FILE = "data/audit.log";
 const client = new Anthropic();
 const asr = engineFromEnv(process.env); // падает при небезопасном ASR_URL: аудио не должно уходить за пределы клиники
 console.log(asr ? `Распознавание речи: ${asr.name}` : "Распознавание речи не настроено (ASR_URL)");
+const capture = captureFromEnv(process.env); // только для проверок: отказ, если папка в облаке, в проекте или сервер в интернете
+if (capture) console.log(`ВНИМАНИЕ: звук фраз сохраняется для проверки в ${capture.dir} (ASR_CAPTURE_DIR). Только вымышленные данные; удалите папку после проверки.`);
 
 // База: DATABASE_URL (сервер PostgreSQL) или встроенная в папке data/db. Медицинский текст шифруется ключом DATA_KEYS (npm run db:setup).
 const db = await openFromEnv(process.env);
@@ -92,9 +95,16 @@ const handler = createHandler({
   signer: new DemoSigner(process.env.SIGNING_DEMO_KEY),
   audit,
   asr,
+  capture,
   persistAudit: auditWriter.write,
   persistUser: (u) => saveUser(db, ring, u),
   dbCheck: async () => { await db.query("SELECT 1"); },
+  // ASR_ROLES=words: роли во время записи — по словам и очерёдности; перед документом их проверяет модель (раздел 15).
+  rolesFromWords: process.env.ASR_ROLES === "words",
+  assignRoles: (lines) => {
+    if (!process.env.ANTHROPIC_API_KEY) throw new Error("Не задан ANTHROPIC_API_KEY");
+    return assignRoles(client, lines);
+  },
   extract: (docTitle, sectionTitles, lines) => {
     if (!process.env.ANTHROPIC_API_KEY)
       throw new Error("Не задан ANTHROPIC_API_KEY. Создайте файл .env (см. README) и перезапустите сервер.");

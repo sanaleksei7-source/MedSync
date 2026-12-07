@@ -69,10 +69,16 @@ export default function LiveTranscript({
   const meter = useRef<LevelMeter | null>(null);
   // Куда уходит звук: от этого зависит предупреждение. Пока не знаем — показываем строгий вариант.
   const [asrKind, setAsrKind] = useState<Me["asr"] | undefined>(undefined);
-  const [byVoice, setByVoice] = useState(false);
+  // Как определяется, кто говорит: переключателем (manual), по голосу (voice) или по словам и очерёдности (words).
+  const [speakersMode, setSpeakersMode] = useState<"voice" | "words" | "manual">("manual");
+  const byVoice = speakersMode === "voice";
+  const autoRoles = speakersMode !== "manual";
   const [uncertainBelow, setUncertainBelow] = useState(UNCERTAIN_BELOW_DEFAULT);
+  const [captureAudio, setCaptureAudio] = useState(false);
+  /** Сколько разных голосов сервис различил в этом приёме (только при определении по голосу). */
+  const [voicesHeard, setVoicesHeard] = useState(0);
   useEffect(() => {
-    api<Me>("GET", "/api/me").then((m) => { setAsrKind(m.asr ?? null); setByVoice(m.speakers === "voice"); if (typeof m.uncertainBelow === "number") setUncertainBelow(m.uncertainBelow); }, () => undefined);
+    api<Me>("GET", "/api/me").then((m) => { setAsrKind(m.asr ?? null); setSpeakersMode(m.speakers ?? "manual"); if (typeof m.uncertainBelow === "number") setUncertainBelow(m.uncertainBelow); setCaptureAudio(m.captureAudio === true); }, () => undefined);
   }, []);
 
   // Пока идёт запись, приложение не выходит само при бездействии: врач говорит с пациентом, а не нажимает кнопки.
@@ -96,12 +102,13 @@ export default function LiveTranscript({
     run(async () => {
       try {
         const id = await ensureVisit();
-        const res = await apiAudio<{ line?: AsrLine["line"]; words?: AsrLine["words"]; lines?: AsrLine[]; relabeled?: { id: number; speaker: Row["speaker"] }[]; dropped?: string }>(`/api/visits/${id}/asr`, pcm, { "X-Speaker": sp === "Врач" ? "doctor" : "patient" });
+        const res = await apiAudio<{ line?: AsrLine["line"]; words?: AsrLine["words"]; lines?: AsrLine[]; relabeled?: { id: number; speaker: Row["speaker"] }[]; voicesHeard?: number; dropped?: string }>(`/api/visits/${id}/asr`, pcm, { "X-Speaker": sp === "Врач" ? "doctor" : "patient" });
         // По голосу фраза может разделиться на несколько реплик (вопрос врача и короткий ответ без паузы).
         const got: AsrLine[] = res.lines ?? (res.line ? [{ line: res.line, words: res.words }] : []);
         const toRow = (x: AsrLine): Row => ({ id: x.line.id, saved: x.line.text, speaker: x.line.speaker, text: x.line.text, words: x.words, pending: false, ...(x.voice !== undefined ? { voice: x.voice } : {}) });
         if (got.length) setRows((r) => r.flatMap((x) => (x.id === tmp ? got.map(toRow) : [x])));
         // Стало ясно, какой голос — врач: прежние реплики переписаны сервером, показываем так же.
+        if (typeof res.voicesHeard === "number") setVoicesHeard(res.voicesHeard);
         const relabeled = new Map((res.relabeled ?? []).map((x) => [x.id, x.speaker]));
         if (relabeled.size) setRows((r) => r.map((x) => (relabeled.has(x.id) ? { ...x, speaker: relabeled.get(x.id)! } : x)));
         else {
@@ -116,6 +123,11 @@ export default function LiveTranscript({
   };
 
   /** Правка врача уходит на сервер, когда он закончил редактировать строку. */
+  /** Сменить роль одной строки (не всего голоса): сервер записывает это в историю правок. */
+  const setLineSpeaker = (id: number, speaker: Row["speaker"]) => {
+    setRows((all) => all.map((x) => (x.id === id ? { ...x, speaker } : x)));
+    sendOps([{ op: "speaker", id, speaker }]);
+  };
   const sendOps = (ops: object[], onSaved?: () => void) =>
     run(async () => {
       if (!visitId.current) return;
@@ -312,7 +324,7 @@ export default function LiveTranscript({
       else void start();
       return;
     }
-    if (action === "speaker") return byVoice ? undefined : setSpeaker((s) => (s === "Врач" ? "Пациент" : "Врач")); // по голосу переключатель не нужен
+    if (action === "speaker") return autoRoles ? undefined : setSpeaker((s) => (s === "Врач" ? "Пациент" : "Врач")); // по голосу переключатель не нужен
     if (action === "draft" && usable.length > 0 && !busy && !pending) void makeDraft();
   };
   useEffect(() => {
@@ -327,6 +339,12 @@ export default function LiveTranscript({
         <h1 className="text-xl font-semibold">Живая запись <span className="text-sm font-normal text-amber-700">(эксперимент)</span></h1>
         <button onClick={() => { stop(); onBack(); }} className="rounded border px-3 py-1 text-sm">Назад</button>
       </div>
+      {captureAudio && (
+        <div role="alert" className="rounded border-2 border-red-500 bg-red-50 p-3 text-sm text-red-900">
+          <b>Режим проверки: звук каждой фразы сохраняется</b> на этом компьютере (ASR_CAPTURE_DIR), чтобы разобрать ошибки
+          распознавания. Только вымышленные данные. Удалите папку с записями после проверки.
+        </div>
+      )}
       {asrKind === "cloud" && (
         <div role="alert" className="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-900">
           <b>Звук уходит в облако.</b> Распознавание выполняет внешний сервис Deepgram: ваша речь передаётся на его серверы
@@ -355,8 +373,8 @@ export default function LiveTranscript({
               <span className="animate-pulse">●</span>
               <b>Идёт запись</b>
               <span className="tabular-nums">{String(Math.floor(elapsed / 60000)).padStart(2, "0")}:{String(Math.floor(elapsed / 1000) % 60).padStart(2, "0")}</span>
-              {byVoice ? (
-                <span>Врач и пациент — автоматически</span>
+              {autoRoles ? (
+                <span>Врач и пациент — автоматически{voicesHeard > 0 ? ` · слышно голосов: ${voicesHeard}` : ""}</span>
               ) : (
                 <span>
                   Говорит: <b>{speaker}</b> <span className="hidden opacity-80 md:inline">(клавиша S — сменить)</span>
@@ -392,7 +410,7 @@ export default function LiveTranscript({
             <button onClick={recording ? stop : start} className={`w-full rounded px-4 py-3 text-base text-white sm:w-auto sm:py-2 sm:text-sm ${recording ? "bg-red-600" : "bg-teal-600"}`}>
               {recording ? "■ Стоп" : "● Начать запись"}
             </button>
-            {!byVoice && (
+            {!autoRoles && (
               <>
                 <span className="text-sm text-slate-600">Говорит:</span>
                 {(["Врач", "Пациент"] as const).map((s) => (
@@ -404,6 +422,20 @@ export default function LiveTranscript({
             )}
             {pending && <span className="text-sm text-slate-500">распознаю…</span>}
           </div>
+          {byVoice && voicesHeard === 1 && rows.filter((r) => !r.pending).length >= 4 && (
+            <p role="alert" className="rounded bg-amber-50 p-2 text-sm text-amber-900">
+              Слышен <b>один голос</b>. Если говорят двое, сервис их не различил — проверьте роли и поправьте нажатием на «Врач:» /
+              «Пациент:» у строки. Помогает микрофон ближе к говорящим или гарнитура.
+            </p>
+          )}
+          {speakersMode === "words" && (
+            <p className="text-xs text-slate-600">
+              Нажмите «Начать запись» — больше ничего не нужно. Кто говорит, MedSync угадывает по словам (врач спрашивает,
+              осматривает и назначает, пациент говорит о себе) и по очерёдности реплик. Это догадка: если строка подписана
+              неверно, нажмите «Врач:» / «Пациент:» у неё. Перед составлением документа роли ещё раз проверяет языковая модель;
+              строки, которые вы поправили сами, она не меняет.
+            </p>
+          )}
           {byVoice && (
             <p className="text-xs text-slate-600">
               Нажмите «Начать запись» — больше ничего не нужно. Сервис различает голоса, а кто из них врач, MedSync понимает по
@@ -414,14 +446,14 @@ export default function LiveTranscript({
             </p>
           )}
           <p className="hidden text-xs text-slate-500 md:block">
-            Клавиши: <Kbd>R</Kbd> начать или остановить запись{byVoice ? "" : <> · <Kbd>S</Kbd> сменить говорящего</>} · <Kbd>Ctrl</Kbd>+<Kbd>Enter</Kbd> составить документ · <Kbd>?</Kbd> все клавиши
+            Клавиши: <Kbd>R</Kbd> начать или остановить запись{autoRoles ? "" : <> · <Kbd>S</Kbd> сменить говорящего</>} · <Kbd>Ctrl</Kbd>+<Kbd>Enter</Kbd> составить документ · <Kbd>?</Kbd> все клавиши
           </p>
           {help && (
             <ShortcutHelp
               onClose={() => setHelp(false)}
               items={[
                 [<Kbd>R</Kbd>, "начать или остановить запись"],
-                ...(byVoice ? [] : [[<Kbd>S</Kbd>, "сменить, кто говорит: врач или пациент"] as [React.ReactNode, string]]),
+                ...(autoRoles ? [] : [[<Kbd>S</Kbd>, "сменить, кто говорит: врач или пациент"] as [React.ReactNode, string]]),
                 [<><Kbd>Ctrl</Kbd> + <Kbd>Enter</Kbd></>, "составить документ (когда есть текст)"],
                 [<><Kbd>Tab</Kbd>, <Kbd>Enter</Kbd></>, "перейти к строке и исправить её; Enter в поле — сохранить"],
                 [<Kbd>?</Kbd>, "это окно"],
@@ -436,7 +468,18 @@ export default function LiveTranscript({
               {rows.map((r) => (
                 <li key={r.id} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 sm:flex-nowrap">
                   <span className="w-8 shrink-0 text-xs text-slate-400">{r.id > 0 ? `#${r.id}` : ""}</span>
-                  <b className={`w-20 shrink-0 ${r.speaker === "Врач" ? "text-teal-700" : "text-slate-700"}`}>{r.speaker}:</b>
+                  {r.pending || r.id < 0 ? (
+                    <b className={`w-20 shrink-0 ${r.speaker === "Врач" ? "text-teal-700" : "text-slate-700"}`}>{r.speaker}:</b>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setLineSpeaker(r.id, r.speaker === "Врач" ? "Пациент" : "Врач")}
+                      title={`Нажмите, чтобы эта строка стала «${r.speaker === "Врач" ? "Пациент" : "Врач"}» (только эта строка)`}
+                      className={`w-20 shrink-0 rounded text-left font-bold hover:bg-slate-100 ${r.speaker === "Врач" ? "text-teal-700" : "text-slate-700"}`}
+                    >
+                      {r.speaker}:
+                    </button>
+                  )}
                   {r.voice !== undefined && (
                     <button
                       type="button"

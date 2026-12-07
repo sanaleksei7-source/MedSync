@@ -10,6 +10,8 @@ import { BreakGlass, GRANT_MS, REASONS, isReason } from "./breakglass";
 import { ROLES, USERNAME, otpauthUri, passwordProblem, publicUser, tempPassword, type UserRecord } from "./accounts";
 import type { Signer } from "./signer";
 import { MAX_SECONDS, MIN_SECONDS, SAMPLE_RATE, SILENCE_RMS, isHallucination, isNonSpeechAnnotation, rms, type AsrEngine, type AsrResult, type AsrWord } from "./asr/engine";
+import type { CaptureMeta, CaptureSink } from "./asr/capture";
+import { roleChanges, wordRole } from "./roles";
 import { VoiceSessions, linesToRelabel, observe, runText, splitByVoice, type VoiceSession } from "./voices";
 import { patients } from "./patients";
 import { docs, type Line, type Section } from "../src/data/script";
@@ -49,6 +51,12 @@ export interface Deps {
   loginLimitPerMinute?: number; // по умолчанию 20 с одного адреса
 
   asr?: AsrEngine | null; // распознавание речи; null — не настроено
+  /** Только для проверок на вымышленных данных: сохранять звук фраз (ASR_CAPTURE_DIR, server/asr/capture.ts). */
+  capture?: CaptureSink | null;
+  /** Шаг 2.6, раздел 15: роли во время записи — по словам и очерёдности реплик (ASR_ROLES=words). */
+  rolesFromWords?: boolean;
+  /** Перед составлением документа модель проверяет, чья каждая реплика (номер → роль). */
+  assignRoles?: (lines: Line[]) => Promise<Map<number, Line["speaker"]>>;
   extract: (docTitle: string, sectionTitles: string[], lines: Line[]) => Promise<Section[]>;
   allowedOrigins: string[];
   allowedHosts?: string[]; // по умолчанию — локальные адреса (guards.hostAllowed)
@@ -291,7 +299,7 @@ export function createHandler(deps: Deps) {
       return send(res, 200, { ok: true }, { "Set-Cookie": `${COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${deps.secureCookie ? "; Secure" : ""}` });
     }
 
-    if (req.method === "GET" && url === "/api/me") return send(res, 200, { id: user.id, name: user.name, role: user.role, setup: user.setup ?? null, asr: deps.asr ? (deps.asr.kind ?? "local") : null, uncertainBelow: deps.asr?.uncertainBelow ?? 0.7, speakers: voiceSessions ? "voice" : "manual", clinic: deps.clinic ?? { name: "Клиника (демо)" } });
+    if (req.method === "GET" && url === "/api/me") return send(res, 200, { id: user.id, name: user.name, role: user.role, setup: user.setup ?? null, asr: deps.asr ? (deps.asr.kind ?? "local") : null, uncertainBelow: deps.asr?.uncertainBelow ?? 0.7, speakers: voiceSessions ? "voice" : deps.rolesFromWords ? "words" : "manual", captureAudio: !!deps.capture, clinic: deps.clinic ?? { name: "Клиника (демо)" } });
 
     // ---- учётная запись: смена пароля, второй фактор, экстренный доступ, управление пользователями ----
     const readBody = async (): Promise<Record<string, unknown> | null> => {
@@ -464,7 +472,7 @@ export function createHandler(deps: Deps) {
     }
 
     /** Распознаёт сегмент речи из тела запроса. Звук существует только в памяти этого запроса: не пишется на диск и не попадает в журнал. */
-    const recognize = async (transcribe?: (pcm: Int16Array) => Promise<AsrResult>): Promise<{ status: number; body: { error: string } | { text: string; words?: AsrWord[]; dropped?: string } }> => {
+    const recognize = async (transcribe?: (pcm: Int16Array) => Promise<AsrResult>, onPcm?: (pcm: Int16Array) => void): Promise<{ status: number; body: { error: string } | { text: string; words?: AsrWord[]; dropped?: string } }> => {
       if (!can(actor, "asr.run")) return { status: 403, body: { error: "Недостаточно прав" } };
       if (!deps.asr) return { status: 503, body: { error: "Сервис распознавания речи не настроен (см. docs/ASR_DESIGN.md)" } };
       if (!asrLimiter.allow(user.id)) return { status: 429, body: { error: "Слишком много запросов" } };
@@ -475,6 +483,7 @@ export function createHandler(deps: Deps) {
       if (buf.length % 2 !== 0 || seconds < MIN_SECONDS || seconds > MAX_SECONDS) return { status: 400, body: { error: "Неверная длина сегмента" } };
       const pcm = new Int16Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length));
       log({ actor: user.id, action: "asr.segment", detail: { seconds: Math.round(seconds * 10) / 10 } });
+      onPcm?.(pcm);
       if (rms(pcm) < SILENCE_RMS) return { status: 200, body: { text: "", dropped: "silence" } };
       try {
         const { text, words } = await (transcribe ?? ((x: Int16Array) => deps.asr!.transcribe(x)))(pcm);
@@ -579,9 +588,15 @@ export function createHandler(deps: Deps) {
           if (voiceSessions) {
             try { session = voiceSessions.get(v.id, now()); } catch (e) { return send(res, 503, { error: e instanceof Error ? e.message : "Распознавание недоступно" }); }
           }
-          const r = await recognize(session ? (pcm) => session!.stream.transcribe(pcm) : undefined);
+          let heard: Int16Array | null = null;
+          const r = await recognize(session ? (pcm) => session!.stream.transcribe(pcm) : undefined, (pcm) => { heard = pcm; });
           if (r.status === 502 && session) voiceSessions!.drop(v.id); // поток сломан: следующая фраза откроет новый (голоса начнутся заново)
-          if (r.status !== 200 || !("text" in r.body) || !r.body.text.trim()) return send(res, r.status, r.body);
+          // Проверочная запись (только ASR_CAPTURE_DIR): звук фразы и что из неё получилось.
+          const capture = (meta: Omit<CaptureMeta, "selected">) => { if (deps.capture && heard) deps.capture.save(v.id, heard, { selected, ...meta }, iso); };
+          if (r.status !== 200 || !("text" in r.body) || !r.body.text.trim()) {
+            capture({ status: r.status, dropped: "dropped" in r.body && r.body.dropped ? r.body.dropped : r.status === 200 ? "empty" : "error" });
+            return send(res, r.status, r.body);
+          }
           const words = r.body.words;
           // Без потока или без номеров голосов — одна реплика с ролью переключателя, как раньше.
           const runs = session && words?.some((w) => w.s !== undefined) ? splitByVoice(words) : [{ words: words ?? [], text: r.body.text }];
@@ -594,7 +609,8 @@ export function createHandler(deps: Deps) {
             const voice = "voice" in run ? run.voice : undefined;
             // По голосу: кто врач, решается по словам (voices.observe); без номера голоса — по переключателю.
             if (session) for (const c of observe(session, voice, text)) changedVoices.add(c);
-            const role = session && voice !== undefined ? session.roles.get(voice)! : selected;
+            // По голосу — роль голоса; по словам — по словам реплики и очерёдности; иначе — переключатель врача.
+            const role = session && voice !== undefined ? session.roles.get(voice)! : deps.rolesFromWords ? wordRole(text, v.lines.at(-1)?.speaker) : selected;
             const line = appendAsrLine(v, role, text, user.id, iso);
             if (typeof line === "string") return send(res, 409, { error: line });
             if (session && voice !== undefined) session.lineVoice.set(line.id, voice);
@@ -616,8 +632,9 @@ export function createHandler(deps: Deps) {
           }
           await visits.save(v);
           logLines(v.lineLog.slice(logFrom));
+          capture({ status: 200, lines: out.map((o) => ({ speaker: o.line.speaker, text: o.line.text, ...(o.voice !== undefined ? { voice: o.voice } : {}) })) });
           // line и words — первая реплика (как раньше); lines — все, если фраза разделилась по голосам; relabeled — переписанные прежние
-          return send(res, 200, { line: out[0].line, ...(out[0].words ? { words: out[0].words } : {}), ...(session ? { lines: out, relabeled } : {}) });
+          return send(res, 200, { line: out[0].line, ...(out[0].words ? { words: out[0].words } : {}), ...(session ? { lines: out, relabeled, voicesHeard: session.order.length } : {}) });
         }
         if (isPost && action) {
           if (v.status === "signed") return send(res, 409, { error: "Документ уже подписан и не меняется" });
@@ -672,6 +689,9 @@ export function createHandler(deps: Deps) {
             if (v.source === "demo") return send(res, 409, { error: "Демо-разговор менять нельзя" });
             const changes = applyLineOps(v, body.ops, user.id, iso);
             if (typeof changes === "string") return send(res, changes === "Нет такой реплики" ? 404 : 400, { error: changes });
+            // Врач сам поменял роль одной реплики: автоматика по голосу эту реплику больше не трогает.
+            const sess = voiceSessions?.peek(v.id);
+            if (sess) for (const c of changes) if (c.op === "speaker" || c.op === "delete") sess.lineVoice.delete(c.lineId);
             if (changes.length) await visits.save(v);
             logLines(changes);
             return send(res, 200, toView(v, patient));
@@ -687,6 +707,24 @@ export function createHandler(deps: Deps) {
             }
             if (!extractLimiter.allow(user.id)) return send(res, 429, { error: "Слишком много запросов, подождите минуту" });
             log({ actor: user.id, action: "extract.request", target: v.id, detail: { lines: v.lines.length } });
+            // Роли угаданы программой (по голосу или по словам): перед документом модель проверяет, чья каждая реплика.
+            // Реплики, роль которых врач поменял сам, не трогаются. Если проверка не удалась, документ составляется с прежними ролями.
+            if (deps.assignRoles && (voiceSessions || deps.rolesFromWords)) {
+              try {
+                const suggested = await deps.assignRoles(v.lines);
+                const locked = new Set(v.lineLog.filter((c) => c.op === "speaker" && !c.actor.startsWith("auto")).map((c) => c.lineId));
+                const changes = roleChanges(v.lines, suggested, locked);
+                for (let i = 0; i < changes.length; i += 50) {
+                  const done = applyLineOps(v, changes.slice(i, i + 50).map((c) => ({ op: "speaker", id: c.id, speaker: c.speaker })), "auto:model", iso);
+                  if (typeof done === "string") throw new Error(done);
+                  logLines(done);
+                }
+                log({ actor: user.id, action: "visit.roles.model", target: v.id, detail: { lines: v.lines.length, changed: changes.length } });
+              } catch (e) {
+                log({ actor: user.id, action: "visit.roles.model.failed", target: v.id });
+                console.error("Проверка ролей моделью не удалась:", e instanceof Error ? e.message : e);
+              }
+            }
             try {
               const sections = clampSections(await deps.extract(docs[v.docType].title, docs[v.docType].sections.map((x) => x.title), v.lines), v.lines);
               v.sections = sections; v.decisions = {}; v.ackAllergy = []; v.updatedAt = iso;
