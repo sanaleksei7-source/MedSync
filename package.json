@@ -42,7 +42,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.13.0",
     "@capacitor/android": "8.6.2",
-    "@capacitor/core": "8.6.2",
+    "@capacitor/core": "9.0.0",
     "@electric-sql/pglite": "^0.6.0",
     "pg": "^8.23.1",
     "react": "^19.0.0",
