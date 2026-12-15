@@ -40,7 +40,7 @@
     "formulary": "tsx scripts/formulary.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.13.0",
+    "@anthropic-ai/sdk": "^1.16.0",
     "@capacitor/android": "8.6.2",
     "@capacitor/core": "8.6.2",
     "@electric-sql/pglite": "^0.6.0",
